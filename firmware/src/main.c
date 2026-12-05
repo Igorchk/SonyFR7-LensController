@@ -21,6 +21,13 @@
 #include "uart_visca.h"
 #include "visca.h"
 
+#ifndef FR7_MOTION_BACKEND
+#define FR7_MOTION_BACKEND 0     /* 0 = simulated motion, 1 = TMC2209 + AS5600 */
+#endif
+#if FR7_MOTION_BACKEND
+#include "motion_hw.h"
+#endif
+
 #if !PIN_TOUCH_FLEX_REMOVED
 #error "GPIO16/17/18/21 are touch-controller pins: remove the touch/display flex first"
 #endif
@@ -28,7 +35,9 @@
 static const char *TAG = "fr7";
 
 static visca_t s_visca;
+#if !FR7_MOTION_BACKEND
 static motion_sim_t s_motion;
+#endif
 static fram_store_t s_store;
 static volatile uint32_t s_button_inits;
 
@@ -43,13 +52,50 @@ static void hook_tx(void *user, const uint8_t *pkt, size_t len)
 static void hook_motion(void *user, const visca_motion_req_t *req)
 {
     (void)user;
-    motion_sim_request(&s_motion, req);      /* TODO(phase 2b): TMC2209 motion task */
+#if FR7_MOTION_BACKEND
+    motion_hw_post_request(req);
+#else
+    motion_sim_request(&s_motion, req);
+#endif
 }
 
 static void hook_settings(void *user, const visca_settings_t *s)
 {
     (void)user;
     persist_settings_changed(s);
+#if FR7_MOTION_BACKEND
+    motion_hw_post_settings(s->mode, s->reverse == VISCA_ON);
+#endif
+}
+
+/* Feed motion feedback into the VISCA core (runs in the VISCA task). */
+static void service_motion(float dt)
+{
+#if FR7_MOTION_BACKEND
+    (void)dt;
+    motion_event_t ev;
+    while (motion_hw_poll_event(&ev)) {
+        switch (ev.type) {
+        case MEV_POSITION:
+            visca_motion_position(&s_visca, ev.pos, ev.moving);
+            break;
+        case MEV_DONE:
+            visca_motion_position(&s_visca, ev.pos, ev.moving);
+            visca_motion_done(&s_visca, ev.token, ev.ok, ev.err);
+            break;
+        case MEV_FAULT:
+            visca_set_fault(&s_visca, ev.u, ev.err);
+            break;
+        }
+    }
+#else
+    motion_sim_event_t ev;
+    if (motion_sim_step(&s_motion, dt, &ev)) {
+        visca_motion_position(&s_visca, motion_sim_position(&s_motion), motion_sim_moving(&s_motion));
+        visca_motion_done(&s_visca, ev.token, ev.ok, ev.err);
+    }
+    visca_motion_position(&s_visca, motion_sim_position(&s_motion), motion_sim_moving(&s_motion));
+#endif
 }
 
 /* ---------------------------------------------------------------- tasks */
@@ -70,16 +116,9 @@ static void visca_task(void *arg)
             visca_rx_bytes(&s_visca, buf, (size_t)n);
         }
 
-        /* simulated motion */
         const int64_t now = esp_timer_get_time();
-        const float dt = (float)(now - last_us) / 1e6f;
+        service_motion((float)(now - last_us) / 1e6f);
         last_us = now;
-        motion_sim_event_t ev;
-        if (motion_sim_step(&s_motion, dt, &ev)) {
-            visca_motion_position(&s_visca, motion_sim_position(&s_motion), motion_sim_moving(&s_motion));
-            visca_motion_done(&s_visca, ev.token, ev.ok, ev.err);
-        }
-        visca_motion_position(&s_visca, motion_sim_position(&s_motion), motion_sim_moving(&s_motion));
 
         /* KEY button (GPIO14): debounced press -> local INITIALIZE */
         const int level = gpio_get_level(PIN_BTN_INIT);
@@ -128,7 +167,11 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "FR7 lens controller firmware, LilyGO T-Display-S3, VISCA on GPIO%d/%d",
              PIN_VISCA_TX, PIN_VISCA_RX);
-    ESP_LOGW(TAG, "motion backend: SIMULATED (no motor driver yet)");
+#if FR7_MOTION_BACKEND
+    ESP_LOGI(TAG, "motion backend: TMC2209 + AS5600");
+#else
+    ESP_LOGW(TAG, "motion backend: SIMULATED (build with -DFR7_MOTION_BACKEND=1 for the motor)");
+#endif
 
     /* buttons */
     const gpio_config_t btn = {
@@ -167,7 +210,11 @@ void app_main(void)
     };
     const visca_hooks_t hooks = {.tx = hook_tx, .motion = hook_motion, .settings_changed = hook_settings};
     visca_init(&s_visca, &cfg, &settings, &hooks);
+#if FR7_MOTION_BACKEND
+    motion_hw_start(settings.mode, settings.reverse == VISCA_ON);   /* failure is reported as a system error */
+#else
     motion_sim_init(&s_motion, 2.0f, 0x2000);
+#endif
 
     ESP_ERROR_CHECK(uart_visca_init());
     uart_visca_stats_t st;

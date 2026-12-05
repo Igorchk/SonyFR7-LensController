@@ -321,6 +321,21 @@ The requested module names map 1:1: `uart_visca`, `visca_dispatch` and `sockets`
 
 **Step generation:** use the FastAccelStepper ESP-IDF component (MIT, RMT backend on S3) [U: check S3/IDF5 support], with an own MCPWM/GPTimer generator as the fallback. A 1-day spike decides this first.
 
+**Phase 2b, as built (2026-12-05):**
+- Components:
+  - `tmc2209`: datagrams, CRC8, current scaling, register values.
+  - `motion_core`: speed curves for modes 0/1, the position map, a trapezoidal planner with soft limits, the MOVE-TIME speed solve, encoder divergence, hard-stop homing (`calib`) and `motion_ctrl`.
+- Target glue in `src/`:
+  - `stepgen` (GPTimer at 10 MHz, IRAM ISR that counts steps);
+  - `tmc_uart` (single-wire with echo, writes verified with IFCNT);
+  - `as5600` (status + raw angle, multi-turn unwrap);
+  - `motion_hw` (1 kHz task on core 0, queues to the VISCA task).
+- Builds:
+  - `pio run -e tdisplay_s3` keeps simulated motion.
+  - `pio run -e tdisplay_s3_motor` uses the real driver.
+- The motion parameters are **PROVISIONAL** until the Phase 0 gate is cleared.
+- Not yet bench-tested: the parts haven't arrived.
+
 ### 2.3 Guarantees and how each is verified
 
 | Requirement | Design | Verification |
@@ -501,8 +516,8 @@ Phase 0 measurements are postponed; Phases 1–2 proceed on defaults. **Stop bef
 |---|---|---|
 | First connection of anything to the FR7 | TX/RX pin direction, voltage swing; **decide on the GPIO43 ROM boot banner** (the ESP32-S3 prints at 115200 on UART0 TX at every reset: accept it, move VISCA off 43/44, or disable ROM printing via eFuse) | `tools/README.md` steps 2–3; `firmware/include/hardware/pins.h` |
 | Buying the gear ring; designing or printing the mount | ring OD (M6), rod spacing/height (M2–M5), clearance (M9) | PLAN Phase 0.2 table |
-| Setting motor run current (IRUN) | ring torque (M8) | M8 |
-| Gear ratio and soft limits | throw angle (M7) | M7 |
+| Setting motor run current (IRUN) | ring torque (M8) | M8 → `run_current_ma` in `firmware/components/motion_core/src/motion_core.c` (`motion_params_defaults`, now a PROVISIONAL 400 mA) |
+| Gear ratio and soft limits | throw angle (M7), ring teeth (M6) | M6/M7 → `gear_ratio` (PROVISIONAL 2.8) and `soft_margin_ring_deg` (PROVISIONAL 1.5°), same file |
 | Freezing the baud rate | camera's measured baud | README step 3 |
 | Making hard-stop homing the *only* calibration mode | hard stops yes/no (M10) | M10 |
 | Final timeout values | real poll interval | README step 3 or sniffer |

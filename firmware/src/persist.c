@@ -48,6 +48,19 @@ bool persist_enabled(void)
     return s_enabled;
 }
 
+void persist_limits_changed(int32_t wide, int32_t tele, bool motor_dir_inverted)
+{
+    portENTER_CRITICAL(&s_lock);
+    s_payload.wide_count = wide;
+    s_payload.tele_count = tele;
+    s_payload.motor_dir_inverted = motor_dir_inverted;
+    s_payload.limits_valid = true;
+    portEXIT_CRITICAL(&s_lock);
+    if (s_task) {
+        xTaskNotifyGive(s_task);
+    }
+}
+
 void persist_settings_changed(const visca_settings_t *s)
 {
     portENTER_CRITICAL(&s_lock);
