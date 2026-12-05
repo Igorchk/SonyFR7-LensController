@@ -1,0 +1,185 @@
+/* FR7 zoom controller: application wiring.
+ *
+ * Core 1: "visca" task (high priority) owns the UART link, the VISCA core and,
+ *         until the TMC2209 motion task exists, the SIMULATED motion backend.
+ *         It never logs or waits on I2C.
+ * Core 0: "persist" (debounced FRAM writes) and "diag" (USB console stats). */
+#include <stdio.h>
+
+#include "driver/gpio.h"
+#include "esp_log.h"
+#include "esp_task_wdt.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include "fram_i2c.h"
+#include "fram_store.h"
+#include "hardware/pins.h"
+#include "motion_sim.h"
+#include "persist.h"
+#include "uart_visca.h"
+#include "visca.h"
+
+#if !PIN_TOUCH_FLEX_REMOVED
+#error "GPIO16/17/18/21 are touch-controller pins: remove the touch/display flex first"
+#endif
+
+static const char *TAG = "fr7";
+
+static visca_t s_visca;
+static motion_sim_t s_motion;
+static fram_store_t s_store;
+static volatile uint32_t s_button_inits;
+
+/* ---------------------------------------------------------------- hooks */
+
+static void hook_tx(void *user, const uint8_t *pkt, size_t len)
+{
+    (void)user;
+    uart_visca_write(pkt, len);
+}
+
+static void hook_motion(void *user, const visca_motion_req_t *req)
+{
+    (void)user;
+    motion_sim_request(&s_motion, req);      /* TODO(phase 2b): TMC2209 motion task */
+}
+
+static void hook_settings(void *user, const visca_settings_t *s)
+{
+    (void)user;
+    persist_settings_changed(s);
+}
+
+/* ---------------------------------------------------------------- tasks */
+
+static void visca_task(void *arg)
+{
+    (void)arg;
+    esp_task_wdt_add(NULL);
+    visca_boot(&s_visca);                   /* Network Change 90 38 FF */
+
+    uint8_t buf[64];
+    int64_t last_us = esp_timer_get_time();
+    int btn_stable = 1, btn_count = 0;
+
+    for (;;) {
+        const int n = uart_visca_read(buf, sizeof buf, pdMS_TO_TICKS(2));
+        if (n > 0) {
+            visca_rx_bytes(&s_visca, buf, (size_t)n);
+        }
+
+        /* simulated motion */
+        const int64_t now = esp_timer_get_time();
+        const float dt = (float)(now - last_us) / 1e6f;
+        last_us = now;
+        motion_sim_event_t ev;
+        if (motion_sim_step(&s_motion, dt, &ev)) {
+            visca_motion_position(&s_visca, motion_sim_position(&s_motion), motion_sim_moving(&s_motion));
+            visca_motion_done(&s_visca, ev.token, ev.ok, ev.err);
+        }
+        visca_motion_position(&s_visca, motion_sim_position(&s_motion), motion_sim_moving(&s_motion));
+
+        /* KEY button (GPIO14): debounced press -> local INITIALIZE */
+        const int level = gpio_get_level(PIN_BTN_INIT);
+        if (level != btn_stable) {
+            if (++btn_count >= 15) {        /* ~30 ms at 2 ms per loop */
+                btn_stable = level;
+                btn_count = 0;
+                if (level == 0 && visca_local_initialize(&s_visca)) {
+                    s_button_inits++;
+                }
+            }
+        } else {
+            btn_count = 0;
+        }
+
+        esp_task_wdt_reset();
+    }
+}
+
+static void diag_task(void *arg)
+{
+    (void)arg;
+    uint32_t seen_inits = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(10000));
+        uart_visca_stats_t st;
+        uart_visca_get_stats(&st);
+        const uint32_t avg = st.replies ? (uint32_t)(st.sum_latency_us / st.replies) : 0;
+        ESP_LOGI(TAG, "frames %lu replies %lu | latency avg %lu us max %lu us | >2ms %lu >10ms %lu | "
+                      "syntax %lu not-exec %lu overflow %lu rx-ovf %lu | q=%u p=%u u=%u err=%04X pos=%04X",
+                 (unsigned long)s_visca.counters.frames, (unsigned long)st.replies, (unsigned long)avg,
+                 (unsigned long)st.max_latency_us, (unsigned long)st.over_2ms, (unsigned long)st.over_10ms,
+                 (unsigned long)s_visca.counters.syntax_errors, (unsigned long)s_visca.counters.not_executable,
+                 (unsigned long)s_visca.counters.overflows, (unsigned long)st.rx_overflows, s_visca.q, s_visca.p,
+                 s_visca.u, s_visca.err, visca_reported_position(&s_visca));
+        if (s_button_inits != seen_inits) {
+            seen_inits = s_button_inits;
+            ESP_LOGI(TAG, "KEY button: local INITIALIZE (%lu)", (unsigned long)seen_inits);
+        }
+    }
+}
+
+/* ----------------------------------------------------------------- main */
+
+void app_main(void)
+{
+    ESP_LOGI(TAG, "FR7 lens controller firmware, LilyGO T-Display-S3, VISCA on GPIO%d/%d",
+             PIN_VISCA_TX, PIN_VISCA_RX);
+    ESP_LOGW(TAG, "motion backend: SIMULATED (no motor driver yet)");
+
+    /* buttons */
+    const gpio_config_t btn = {
+        .pin_bit_mask = (1ULL << PIN_BTN_INIT) | (1ULL << PIN_BTN_JOG_PLUS) | (1ULL << PIN_BTN_JOG_MINUS),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    gpio_config(&btn);
+
+    /* persistence */
+    fram_payload_t payload;
+    bool fram_ok = false;
+    if (i2c_bus_init() == ESP_OK) {
+        const fram_io_t io = {.read = fram_i2c_read, .write = fram_i2c_write, .user = NULL};
+        const fram_load_result_t r = fram_store_load(&s_store, &io, &payload);
+        static const char *names[] = {"loaded", "blank (defaults)", "corrupt (defaults)", "not found"};
+        ESP_LOGI(TAG, "FRAM: %s", names[r]);
+        fram_ok = (r != FRAM_IO_ERROR);
+    } else {
+        fram_payload_defaults(&payload);
+        ESP_LOGE(TAG, "I2C bus init failed");
+    }
+    if (!fram_ok) {
+        ESP_LOGW(TAG, "settings will not persist (FRAM missing)");
+    }
+    persist_start(&s_store, &payload, fram_ok);
+
+    /* VISCA core */
+    visca_config_t cfg;
+    visca_default_config(&cfg);
+    const visca_settings_t settings = {
+        .mode = (cfg.supported_modes & (1u << payload.mode)) ? payload.mode : 0,
+        .reverse = payload.reverse,
+        .indication = payload.indication,
+        .adjustment = payload.adjustment,
+    };
+    const visca_hooks_t hooks = {.tx = hook_tx, .motion = hook_motion, .settings_changed = hook_settings};
+    visca_init(&s_visca, &cfg, &settings, &hooks);
+    motion_sim_init(&s_motion, 2.0f, 0x2000);
+
+    ESP_ERROR_CHECK(uart_visca_init());
+    uart_visca_stats_t st;
+    uart_visca_get_stats(&st);
+    if (!visca_baud_ok(st.baud_actual)) {
+        visca_set_fault(&s_visca, VISCA_U_SYSTEM, FR7_ERR_BAUD);
+        ESP_LOGE(TAG, "baud %lu outside 38400..39936: reporting system error", (unsigned long)st.baud_actual);
+    } else {
+        ESP_LOGI(TAG, "VISCA UART %lu baud (+%.2f %%)", (unsigned long)st.baud_actual,
+                 (st.baud_actual - 38400.0) / 384.0);
+    }
+
+    xTaskCreatePinnedToCore(visca_task, "visca", 4096, NULL, configMAX_PRIORITIES - 2, NULL, 1);
+    xTaskCreatePinnedToCore(diag_task, "diag", 3072, NULL, 1, NULL, 0);
+}

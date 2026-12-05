@@ -274,9 +274,13 @@ The DevKit map below is kept for reference, or if the T-Display-S3 runs out of p
 ## Phase 2: Firmware architecture and verification plan
 
 ### 2.1 Framework
-**ESP-IDF v5.x (native `idf.py`/CMake, VS Code ESP-IDF extension)**, plus a separate **host CMake + Unity** test build.
-- Why not PlatformIO: it lags ESP-IDF releases.
-- Why not Arduino: we need explicit control of IRAM ISRs, FreeRTOS core pinning, task priorities and `sdkconfig`.
+**PlatformIO with `framework = espidf`** (platform `espressif32@6.5.0`, ESP-IDF 5.1.2, board `lilygo-t-display-s3`), chosen 2026-12-05. There are two environments:
+- `tdisplay_s3`: the firmware.
+- `native`: host Unity tests.
+
+ESP-IDF rather than Arduino keeps explicit control of IRAM ISRs, FreeRTOS core pinning, task priorities and `sdkconfig`.
+
+**As built** (`firmware/`): the protocol core lives in `components/` (`visca_core`, `fram_store`, `motion_sim`), which build both as ESP-IDF components and as PlatformIO native libraries. Pins are in `include/hardware/pins.h`, and the board glue is in `src/`. Until the TMC2209 task exists, `motion_sim` stands in for the motor, so the real board can already answer `tools/fr7_emulator.py`.
 - Debugging uses the S3's built-in USB-Serial/JTAG (OpenOCD/GDB) over the same cable as the logs.
 - All protocol, motion and calibration logic is **pure C with no IDF includes**, so it builds and runs on the Mac.
 
@@ -495,7 +499,7 @@ Phase 0 measurements are postponed; Phases 1–2 proceed on defaults. **Stop bef
 
 | Gated step | Needs | Get it from |
 |---|---|---|
-| First connection of anything to the FR7 | TX/RX pin direction, voltage swing | `tools/README.md` steps 2–3 |
+| First connection of anything to the FR7 | TX/RX pin direction, voltage swing; **decide on the GPIO43 ROM boot banner** (the ESP32-S3 prints at 115200 on UART0 TX at every reset: accept it, move VISCA off 43/44, or disable ROM printing via eFuse) | `tools/README.md` steps 2–3; `firmware/include/hardware/pins.h` |
 | Buying the gear ring; designing or printing the mount | ring OD (M6), rod spacing/height (M2–M5), clearance (M9) | PLAN Phase 0.2 table |
 | Setting motor run current (IRUN) | ring torque (M8) | M8 |
 | Gear ratio and soft limits | throw angle (M7) | M7 |
