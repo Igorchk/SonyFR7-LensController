@@ -126,7 +126,7 @@ Python 3.11+ with `pyserial` and `pytest`, in `tools/.venv`. Usage, wiring and t
   - A 1:1 RJ-45 pass-through goes between the FR7 and the controller.
   - Adapter "cam" RXD taps the camera TX pin; adapter "ctl" RXD taps pin 2; both GNDs go to pin 4.
   - Neither adapter's TXD is connected.
-  - Alternative: the MAX3232IN tap board feeding two 3.3 V USB-UART adapters.
+  - Alternative: a MAX3232 tap board feeding two 3.3 V USB-UART adapters.
 - Each tap adds a ~5 kΩ load in parallel, so confirm on the scope that the swing stays at ±5 V or more.
 - Run the laptop on battery, or through a USB isolator, whenever the tap is on a powered camera.
 - Software:
@@ -156,37 +156,23 @@ Python 3.11+ with `pyserial` and `pytest`, in `tools/.venv`. Usage, wiring and t
 
 Isolation is used **in v1 regardless of the power source**. A laptop is always on USB during bring-up, so a non-isolated link would ground-loop the camera through the laptop.
 
-### 1.2 v1 BOM (qty 1, prices approximate, every row [U] until a distributor check)
-Before ordering, run one pass that confirms each part number, its stock and its datasheet against distributor pages (DigiKey/Mouser/LCSC/Pololu/Adafruit). Then copy the result to `hardware/BOM.csv`.
+### 1.2 v1 BOM: **verified 2026-12-05, see [`hardware/BOM.csv`](hardware/BOM.csv) and [`hardware/BOM.md`](hardware/BOM.md)**
 
-| Block | Part (exact) | Qty | ~$ | Notes |
-|---|---|---|---|---|
-| MCU | Espressif **ESP32-S3-DevKitC-1-N8R8** | 1 | 15 | USB-Serial/JTAG; onboard RGB LED (GPIO48 on v1.0, GPIO38 on v1.1: check the board revision) |
-| Camera-side transceiver | TI **MAX3232IN** (PDIP-16, ±15 kV HBM on bus pins) | 1 | 2 | DIP suits protoboard; 3.3 V operation |
-| Digital isolator | ADI **ADuM1201ARZ** (SOIC-8, 1 fwd + 1 rev, 2.7–5.5 V) + SOIC-8→DIP adapter | 1 | 5 | Alternative: TI ISO7721 |
-| Isolated power | Mornsun **B0505S-1WR3** (5→5 V, 1 W, SIP-4) | 1 | 3 | Unregulated, so follow it with an LDO |
-| Iso-side LDO | Microchip **MCP1700-3302E/TO** (3.3 V, TO-92) + 1 µF in/out | 1 | 0.5 | Keeps the MAX3232 and ADuM side-2 VCC ≤3.6 V at light load |
-| Line protection | 47 Ω ¼ W metal film ×2; **P6KE18CA** bidirectional TVS ×2 (Vrwm ≈15 V) | — | 1.5 | Through-hole equivalent of SMAJ15CA. **Not** SM712 or SP3012 |
-| Camera jack | Shielded RJ-45 jack with breakout (e.g. SparkFun BOB-00716 + PRT-00643) | 1 | 5 | Only pins 1, 2, 4, 5 are wired |
-| Single-chip iso alternative | ADI **ADM3251EARWZ** (isoPower + RS-232) | — | 12 | Replaces the 4 rows above **only if** its logic side runs at 3.3 V [U]; the ESP32-S3 is not 5 V tolerant |
-| Motor driver | **BIGTREETECH TMC2209 V1.3** (or FYSETC TMC2209) StepStick, UART | 1 | 8 | Confirm the PDN_UART and DIAG pin access on the received variant |
-| Motor | NEMA 17, 1.8°, 40 mm body, ~0.4 N·m hold, ≤1.7 A, 5 mm D-shaft (**17HS4401** class) | 1 | 12 | Pancake 17HS08-1004S (~0.16 N·m) if M8 torque allows and space is tight |
-| Encoder | **AS5600** breakout + 6×2.5 mm diametric magnet | 1 | 4 | MT6701 (14-bit) is the upgrade |
-| Persistence | **Adafruit 1895** MB85RC256V I2C FRAM breakout | 1 | 10 | Removes runtime flash writes |
-| Power in | 12 V 2 A regulated adapter (5.5×2.1 mm, centre +, safety-listed) + panel jack | 1 | 12 | |
-| Input protection | 1N5822 Schottky (reverse polarity), Bourns MF-R110 PTC (1.1 A), **P6KE18A** TVS, 220 µF 35 V low-ESR electrolytic (e.g. Panasonic EEU-FR1V221) | — | 3 | |
-| Logic buck | **Pololu D24V10F5** (5 V, 1 A) | 1 | 8 | Feeds the DevKit 5 V pin and the B0505S |
-| Misc | Protoboard, headers, JST-XH for the motor, 2–3 tactile buttons, 3 mm panel LED, M3 hardware, wire | — | 15 | |
-| Cable | Cat5e cable + RJ-45 plugs + crimp tool: crimp **only the orange (1/2) and blue (4/5) pairs**; yellow/red jacket with an "FR7 OPTION ONLY" label | 1 | 25 | Or, in the interim, a labelled patch cable (the jack-side wiring still protects) |
-| Mechanics | 0.8 MOD 40T pinion with 5 mm bore (alloy, or printed PA12/PETG); seamless or flexible 0.8 MOD gear ring for the M6 OD; 15 mm rod clamp (metal, e.g. SmallRig, or printed) | — | 25–45 | Phase 3 |
-| **Total** | | | **≈ $150–180** incl. tools-free items | Excludes the crimp tool if one is already owned |
+| Group | ~USD | When |
+|---|---|---|
+| Controller electronics (C1–C25) | 100 | Order now (C1 MCU already owned: T-Display-S3) |
+| Bench: US232R-10 emulator adapter + DB9 breakout (T1–T2) | 28 | Order now |
+| Sniffer adapters, pass-through, camera cable, USB isolator (L1–L4) | 110 | When the camera is available |
+| Gear ring, pinion, rod clamp (G1–G3) | 40 | **Gated** on Phase 0 measurements |
 
-**Bench tooling** (one-time):
-- FTDI **US232R-10** (true RS-232 levels), used by the emulator.
-- Sniffer: 2 more true RS-232 USB adapters (e.g. US232R-10), used receive-only, plus an RJ-45 1:1 pass-through. Alternative: a MAX3232IN tap board + 2× 3.3 V USB-UART adapters.
-- Optional ADuM3160-based USB isolator.
-- Optional fx2 logic analyzer (sigrok/PulseView), **only on the 3.3 V side**.
-- DMM, scope, calipers, spring scale.
+Changes found during verification:
+- The TI MAX3232IN (DIP) is replaced by the **SparkFun BOB-11189** breakout (SP3232EB, 3.3 V, caps on board).
+- The MCP1700 is replaced by the **MCP1702-3302E/TO** (13.2 V max in), plus a 1 kΩ dummy load on the B0505S output.
+- The **ADM3251E is dropped**: it needs 5 V and its logic is not ESP32-safe.
+- The isolation barrier is rated **~1.5 kVDC**, set by the B0505S [U].
+- The encoder is the **Adafruit 6357** AS5600 board plus a separate diametric magnet.
+
+Bench tools you already need: a DMM, scope, calipers and a spring scale. A logic analyzer is optional and goes **only on the 3.3 V side**.
 
 ### 1.3 Wiring map (assumes pin 1 = camera TX; the swap jumper covers the opposite)
 
@@ -194,24 +180,44 @@ Before ordering, run one pass that confirms each part number, its stock and its 
 
 | J1 pin | Net | Connection |
 |---|---|---|
-| 1 | CAM_TX | 47 Ω → node A; TVS A–GND_ISO; node A → **JP1** → MAX3232 **R1IN (13)** |
-| 2 | CAM_RX | MAX3232 **T1OUT (14)** → **JP1** → node B; TVS B–GND_ISO; node B → 47 Ω → J1.2 |
-| 4, 5 | GND_ISO | Iso ground (B0505S out−, LDO GND, MAX3232 GND (15), ADuM GND2) |
+| 1 | CAM_TX | 47 Ω → node A; TVS A–GND_ISO; node A → **JP1** → transceiver **R1IN** (RS-232 side of BOB-11189) |
+| 2 | CAM_RX | transceiver **T1OUT** → **JP1** → node B; TVS B–GND_ISO; node B → 47 Ω → J1.2 |
+| 4, 5 | GND_ISO | Iso ground (B0505S out−, LDO GND, BOB-11189 GND, ADuM GND2) |
 | 3, 6, 7, 8 | — | **No copper.** Cut the pads or leave them unsoldered |
 | Shield | — | 1 nF / 1 MΩ to GND_ISO (optional) |
 
 JP1 is a 2×2 header block that selects A↔R1IN / B↔T1OUT (default) or the crossed pairing.
 
-**MAX3232IN (iso side, VCC = 3V3_ISO):**
-- 16 VCC + 100 nF.
-- C1± (1/3), C2± (4/5), V+ (2) and V− (6): 100 nF each.
-- R1OUT (12) → ADuM ch "iso→MCU".
-- ADuM ch "MCU→iso" → T1IN (11).
-- T2IN (10) → GND_ISO; R2IN (8) open.
+**SparkFun BOB-11189 transceiver (iso side, VCC = 3V3_ISO):** its charge-pump capacitors are on the board.
+- R1OUT → ADuM channel "iso→MCU"; ADuM channel "MCU→iso" → T1IN.
+- T2IN → GND_ISO; R2IN open.
+- Take R1IN/T1OUT from the board's RS-232-side pads, checked against SparkFun's schematic before soldering.
+- DIP alternative (MAX3232ECPE+): R1IN 13, T1OUT 14, R1OUT 12, T1IN 11, VCC 16, GND 15, with 100 nF on C1±/C2±/V+/V−.
 
 **ADuM1201 (power and ground per the datasheet):** side 1 is 3V3 / GND_LOGIC (MCU), side 2 is 3V3_ISO / GND_ISO. **Keep ≥2 mm creepage: cut protoboard strips under the adapter and the B0505S. GND_ISO never connects to GND_LOGIC.**
 
-**Isolated power:** 5V_LOGIC → B0505S in; B0505S out → MCP1700 → 3V3_ISO.
+**Isolated power:** 5V_LOGIC → B0505S in; B0505S out (1 kΩ dummy load) → MCP1702-3302E → 3V3_ISO.
+
+**v1 board: LilyGO T-Display-S3, already owned** (bench check 2026-12-05 with esptool):
+- ESP32-S3 (QFN56) rev v0.2, 8 MB PSRAM, 16 MB flash, native USB-Serial/JTAG. The same chip family as the DevKit, so no firmware change beyond `board_pins.h` (`tdisplay_s3`).
+- With the screen removed, 13 header GPIOs are free, plus the onboard KEY button (GPIO14).
+- Pins 35–37 (octal PSRAM) and 39–48 (LCD bus, not on the header) stay unused.
+
+**GPIO map, `board_pins.h` = `tdisplay_s3`** [U: check against LilyGO's pin diagram before soldering]:
+
+| Function | GPIO | Peer |
+|---|---|---|
+| VISCA UART TX / RX | 43 / 44 | ADuM side-1 "MCU→iso" input / "iso→MCU" output |
+| TMC UART TX / RX | 17 / 18 | 1 kΩ → PDN_UART / PDN_UART direct |
+| STEP / DIR / EN | 1 / 2 / 10 | TMC; 10 kΩ pull-up on EN so the driver is disabled at boot |
+| TMC DIAG | 11 | StallGuard (secondary stall input) |
+| I2C SDA / SCL (shared) | 12 / 13 | AS5600 (0x36) + FRAM (0x50) on one bus, 4.7 kΩ pull-ups |
+| JOG+ / JOG− buttons | 16 / 21 | To GND, internal pull-ups |
+| INIT button | 14 | Onboard KEY button |
+| Status LED + latency probe | 3 | LED + 1 kΩ to GND. In latency-test builds it pulses instead (GPIO3 is a strapping pin, so an LED to GND is harmless at boot) |
+| Power | 5V pin | From the D24V10F5 through the 1N5817 back-feed diode |
+
+The DevKit map below is kept for reference, or if the T-Display-S3 runs out of pins.
 
 **ESP32-S3 GPIO map (`board_pins.h`, devkit_v1).** This avoids the strapping pins 0/3/45/46, USB 19/20, flash/PSRAM 26–37 and the LED pin.
 
@@ -254,7 +260,7 @@ JP1 is a 2×2 header block that selects A↔R1IN / B↔T1OUT (default) or the cr
 5. Run the emulator through the adapter cable: confirm the controller TX swings beyond ±5 V on J1.2, the full scenario suite passes, and the latency stats are <2 ms.
 6. PoE and Ethernet safety:
    - With 3/6/7/8 open, a standards PSE sees no 25 kΩ signature, so it never powers the line.
-   - Passive injectors (4/5 + / 7/8 −, or 1/2 vs 3/6) find no return path. Common-mode voltage is held by the 2.5 kV barrier.
+   - Passive injectors (4/5 + / 7/8 −, or 1/2 vs 3/6) find no return path. Common-mode voltage is held by the isolation barrier (~1.5 kVDC, B0505S-limited).
    - Ethernet signalling into the TVS and receiver is harmless.
    - A wrong plug into the FR7 LAN port (a PD that sources no power) only loads our TX, which is short-circuit-limited.
    - The firmware shows a "no camera" LED pattern if no VISCA traffic arrives for 5 s. That makes a misconnection visible.
@@ -483,6 +489,19 @@ It may add a 19.5 V tap input if Decision 2 changes. The firmware change is one 
    - the calibration mode (hard-stop homing vs taught limits) follows from M10.
 10. **Baud target:** **38784 (+1.0%)**. Re-check it against the camera's measured baud (Phase 0 step 5) before freezing it.
 11. **Repo hygiene:** `git init` is done. The skill's reference files are moved into `references/`.
+
+## Phase 0 gates (measurements deferred 2026-12-05)
+Phase 0 measurements are postponed; Phases 1–2 proceed on defaults. **Stop before any of these steps until `docs/measurements.md` has the value:**
+
+| Gated step | Needs | Get it from |
+|---|---|---|
+| First connection of anything to the FR7 | TX/RX pin direction, voltage swing | `tools/README.md` steps 2–3 |
+| Buying the gear ring; designing or printing the mount | ring OD (M6), rod spacing/height (M2–M5), clearance (M9) | PLAN Phase 0.2 table |
+| Setting motor run current (IRUN) | ring torque (M8) | M8 |
+| Gear ratio and soft limits | throw angle (M7) | M7 |
+| Freezing the baud rate | camera's measured baud | README step 3 |
+| Making hard-stop homing the *only* calibration mode | hard stops yes/no (M10) | M10 |
+| Final timeout values | real poll interval | README step 3 or sniffer |
 
 Still needed from you, as Phase 0 measurements: the lens model and M1–M11, and the electrical readings in `tools/README.md`. Record them in `docs/measurements.md`.
 
