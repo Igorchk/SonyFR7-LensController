@@ -3,6 +3,7 @@
  * calls read/write, so packets never interleave on the wire. */
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -24,3 +25,8 @@ int uart_visca_read(uint8_t *buf, size_t max, TickType_t timeout);
 /* Queue one reply packet (non-blocking into the TX ring buffer). */
 void uart_visca_write(const uint8_t *pkt, size_t len);
 void uart_visca_get_stats(uart_visca_stats_t *out);
+
+/* True when a flash write (which pauses both cores) cannot delay a reply:
+ * either a reply has just finished transmitting and nothing new has arrived,
+ * or the link has been idle for over 200 ms. Safe to call from any task. */
+bool uart_visca_safe_to_write(void);

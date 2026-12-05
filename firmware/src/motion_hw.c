@@ -9,7 +9,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "motion_ctrl.h"
-#include "persist.h"
+#include "nvs_store.h"
 #include "stepgen.h"
 #include "tmc2209.h"
 #include "tmc_uart.h"
@@ -99,7 +99,7 @@ static void motion_task(void *arg)
             tmc_set_current(run, s_params.hold_current_ma, s_params.rsense_mohm);
         }
         if (out.limits_changed) {
-            persist_limits_changed(out.limits.wide, out.limits.tele, s_params.shaft_invert);
+            nvs_store_set_limits(out.limits.wide, out.limits.tele, s_params.shaft_invert);
         }
         if (out.done) {
             const motion_event_t ev = {.type = MEV_DONE, .pos = out.visca_pos, .moving = out.moving,

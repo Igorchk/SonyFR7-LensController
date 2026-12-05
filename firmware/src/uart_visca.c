@@ -15,6 +15,13 @@ static QueueHandle_t s_events;
 static uart_visca_stats_t s_stats;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static int64_t s_ff_us;          /* time the last unanswered FF reached the task */
+static int64_t s_last_rx_us;     /* last received byte (guarded by s_lock) */
+static int64_t s_reply_end_us;   /* when the last queued reply finishes on the wire */
+static bool s_rx_partial;        /* bytes received since the last FF */
+
+#define BYTE_US          260      /* one byte at 38400 8N1 */
+#define IDLE_LINK_US     200000   /* no traffic for this long: link idle */
+#define SAFE_AFTER_US    3000     /* window after a reply finished */
 
 esp_err_t uart_visca_init(void)
 {
@@ -61,9 +68,18 @@ int uart_visca_read(uint8_t *buf, size_t max, TickType_t timeout)
     if (avail == 0) return 0;
     if (avail > max) avail = max;
     const int n = uart_read_bytes(VISCA_UART_PORT, buf, avail, 0);
-    if (n > 0 && memchr(buf, 0xFF, (size_t)n) != NULL) {
-        s_ff_us = esp_timer_get_time();
-        gpio_set_level(PIN_STATUS_PROBE, 1);        /* latency probe: request seen */
+    if (n > 0) {
+        const int64_t now = esp_timer_get_time();
+        const bool ends_with_ff = buf[n - 1] == 0xFF;
+        const bool has_ff = memchr(buf, 0xFF, (size_t)n) != NULL;
+        portENTER_CRITICAL(&s_lock);
+        s_last_rx_us = now;
+        s_rx_partial = !ends_with_ff;
+        if (has_ff) s_ff_us = now;
+        portEXIT_CRITICAL(&s_lock);
+        if (has_ff) {
+            gpio_set_level(PIN_STATUS_PROBE, 1);    /* latency probe: request seen */
+        }
     }
     return n;
 }
@@ -71,18 +87,46 @@ int uart_visca_read(uint8_t *buf, size_t max, TickType_t timeout)
 void uart_visca_write(const uint8_t *pkt, size_t len)
 {
     uart_write_bytes(VISCA_UART_PORT, pkt, len);
+    const int64_t now = esp_timer_get_time();
+    bool measured = false;
+    portENTER_CRITICAL(&s_lock);
+    const int64_t start = s_reply_end_us > now ? s_reply_end_us : now;   /* queued behind earlier bytes */
+    s_reply_end_us = start + (int64_t)len * BYTE_US;
     if (s_ff_us) {
-        const uint32_t lat = (uint32_t)(esp_timer_get_time() - s_ff_us);
+        const uint32_t lat = (uint32_t)(now - s_ff_us);
         s_ff_us = 0;
-        gpio_set_level(PIN_STATUS_PROBE, 0);        /* latency probe: reply queued */
-        portENTER_CRITICAL(&s_lock);
+        measured = true;
         s_stats.replies++;
         s_stats.sum_latency_us += lat;
         if (lat > s_stats.max_latency_us) s_stats.max_latency_us = lat;
         if (lat > 2000u) s_stats.over_2ms++;
         if (lat > 10000u) s_stats.over_10ms++;
-        portEXIT_CRITICAL(&s_lock);
     }
+    portEXIT_CRITICAL(&s_lock);
+    if (measured) {
+        gpio_set_level(PIN_STATUS_PROBE, 0);        /* latency probe: reply queued */
+    }
+}
+
+bool uart_visca_safe_to_write(void)
+{
+    size_t pending = 0;
+    uart_get_buffered_data_len(VISCA_UART_PORT, &pending);
+    if (pending) {
+        return false;                               /* a request is waiting to be read */
+    }
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_lock);
+    const int64_t last_rx = s_last_rx_us, reply_end = s_reply_end_us;
+    const bool partial = s_rx_partial;
+    const bool unanswered = s_ff_us != 0;
+    portEXIT_CRITICAL(&s_lock);
+
+    if (now - last_rx > IDLE_LINK_US && now >= reply_end) {
+        return true;                                /* nobody is talking to us */
+    }
+    /* Just after our reply finished, before the camera's next request. */
+    return !partial && !unanswered && reply_end >= last_rx && now >= reply_end && now - reply_end < SAFE_AFTER_US;
 }
 
 void uart_visca_get_stats(uart_visca_stats_t *out)

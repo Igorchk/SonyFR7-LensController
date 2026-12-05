@@ -18,7 +18,7 @@ Labels: **[C]** confirmed by a Sony, Chrosziel or ADI document · **[I]** inferr
 
 | | **Path 1: Modular v1 (recommended)** | Path 2: Integrated v2 PCB |
 |---|---|---|
-| What | ESP32-S3 DevKit, TMC2209 StepStick, AS5600 breakout, FRAM breakout, Pololu buck, plus one small hand-built **isolated camera-interface board** | Custom KiCad board: protection, buck, TMC2209, isolated RS-232 and MCU on one PCB |
+| What | ESP32-S3 DevKit, TMC2209 StepStick, AS5600 breakout, Pololu buck (settings in onboard NVS), plus one small hand-built **isolated camera-interface board** | Custom KiCad board: protection, buck, TMC2209, isolated RS-232 and MCU on one PCB |
 | Cost (qty 1) | about $110–150 in parts | about $60–90 BOM, plus $30–60 for PCB and assembly, plus 2–4 weeks per spin |
 | Debuggability | Every block can be probed and swapped. The built-in USB-Serial/JTAG gives logs and GDB on the same cable | Needs test points; a layout bug costs a re-spin |
 | Risk | Wiring errors on protoboard, mitigated by a pre-connection checklist | Unknowns (TX/RX direction, swing, timing) get frozen into copper too early |
@@ -33,7 +33,7 @@ Labels: **[C]** confirmed by a Sony, Chrosziel or ADI document · **[I]** inferr
 - Optional Wi-Fi is available later for a teach/jog page.
 - PD-Stepper is proven on the same chip.
 
-The flash-write stall risk is removed by putting all persistence in FRAM, so the firmware never writes flash at runtime. RP2040/RP2350 stays the fallback if ESP32-S3 timing ever fails (copy-to-RAM build plus PIO stepping).
+Persistence moved from FRAM to the onboard ESP32-S3 NVS flash on 2026-12-05 (see Decision 3). Internal-flash writes pause the cache on both cores, so `nvs_store` writes rarely, debounces them, and times each write to just after a VISCA reply. Late replies are counted, and FRAM is the fallback. RP2040/RP2350 stays the fallback if ESP32-S3 timing ever fails (copy-to-RAM build plus PIO stepping).
 
 ## Repository layout (target)
 ```
@@ -170,7 +170,8 @@ Changes found during verification:
 - The MCP1700 is replaced by the **MCP1702-3302E/TO** (13.2 V max in), plus a 1 kΩ dummy load on the B0505S output.
 - The **ADM3251E is dropped**: it needs 5 V and its logic is not ESP32-safe.
 - The isolation barrier is rated **~1.5 kVDC**, set by the B0505S [U].
-- The encoder is the **Adafruit 6357** AS5600 board plus a separate diametric magnet.
+- The encoder is a generic **AS5600 I2C module** plus a diametric magnet. Final v1 choices (2026-12-05): Poyiccot RJ-45 breakout (C10), BTT TMC2209 V1.3 (C11), dual-shaft 17HS8401B (C12), AS5600 module + magnet (C13/C14).
+- **C15 FRAM removed:** settings live in the ESP32-S3's onboard NVS.
 
 Bench tools you already need: a DMM, scope, calipers and a spring scale. A logic analyzer is optional and goes **only on the 3.3 V side**.
 
@@ -211,7 +212,7 @@ JP1 is a 2×2 header block that selects A↔R1IN / B↔T1OUT (default) or the cr
 | TMC UART TX / RX | 17 / 18 | 1 kΩ → PDN_UART / PDN_UART direct |
 | STEP / DIR / EN | 1 / 2 / 10 | TMC; 10 kΩ pull-up on EN so the driver is disabled at boot |
 | TMC DIAG | 11 | StallGuard (secondary stall input) |
-| I2C SDA / SCL (shared) | 12 / 13 | AS5600 (0x36) + FRAM (0x50) on one bus, 4.7 kΩ pull-ups |
+| I2C SDA / SCL | 12 / 13 | AS5600 (0x36) only, 4.7 kΩ pull-ups (FRAM removed) |
 | JOG+ / JOG− buttons | 16 / 21 | To GND, internal pull-ups |
 | INIT button | 14 | Onboard KEY button |
 | Status LED + latency probe | 3 | LED + 1 kΩ to GND. In latency-test builds it pulses instead (GPIO3 is a strapping pin, so an LED to GND is harmless at boot) |
@@ -230,7 +231,7 @@ The DevKit map below is kept for reference, or if the T-Display-S3 runs out of p
 | STEP / DIR / EN | 4 / 5 / 6 | TMC STEP / DIR / EN (EN high = disabled at boot) |
 | TMC DIAG | 7 | StallGuard output (secondary stall input) |
 | I2C0 SDA/SCL (encoder) | 8 / 9 | AS5600 (4.7 kΩ pull-ups if the module lacks them; DIR pin to GND) |
-| I2C1 SDA/SCL (FRAM) | 10 / 11 | MB85RC256V |
+| I2C1 SDA/SCL | 10 / 11 | (was FRAM; unused since 2026-12-05) |
 | INIT / JOG+ / JOG− buttons | 12 / 13 / 14 | To GND, internal pull-ups |
 | Latency probe | 21 | Pulses at RX `FF` and at the first TX byte (logic analyzer / scope) |
 | Status LED | onboard RGB (48 or 38) | Optional panel LED on 47 |
@@ -280,7 +281,7 @@ The DevKit map below is kept for reference, or if the T-Display-S3 runs out of p
 
 ESP-IDF rather than Arduino keeps explicit control of IRAM ISRs, FreeRTOS core pinning, task priorities and `sdkconfig`.
 
-**As built** (`firmware/`): the protocol core lives in `components/` (`visca_core`, `fram_store`, `motion_sim`), which build both as ESP-IDF components and as PlatformIO native libraries. Pins are in `include/hardware/pins.h`, and the board glue is in `src/`. Until the TMC2209 task exists, `motion_sim` stands in for the motor, so the real board can already answer `tools/fr7_emulator.py`.
+**As built** (`firmware/`): the protocol core lives in `components/` (`visca_core`, `nvs_store`, `motion_sim`, `motion_core`, `tmc2209`), which build both as ESP-IDF components and as PlatformIO native libraries. Pins are in `include/hardware/pins.h`, and the board glue is in `src/`. Until the TMC2209 task exists, `motion_sim` stands in for the motor, so the real board can already answer `tools/fr7_emulator.py`.
 - Debugging uses the S3's built-in USB-Serial/JTAG (OpenOCD/GDB) over the same cable as the logs.
 - All protocol, motion and calibration logic is **pure C with no IDF includes**, so it builds and runs on the Mac.
 
@@ -305,7 +306,7 @@ firmware/
     motion/       (IDF)      tmc2209.c (UART regs, CRC8, GSTAT/DRV_STATUS), step generation (RMT), motion task
     encoder/      (IDF)      AS5600 driver, multi-turn unwrap, magnet status (MD/ML/MH)
     calib/        (IDF)      binds calib_core to motion/encoder; runs in the motion task
-    nvs/          (IDF)      MB85RC256V driver, nvs task with a 500 ms debounce
+    nvs_store/    (IDF)      ESP32 NVS blob, core-0 task: 500 ms debounce + safe-window timing
     status_led/   (IDF)      led_strip/RMT: q0 slow, q2 fast, q3 solid, fault pattern, no-camera pattern; INDICATION Off = may show boot/init, dark once INITIALIZE completes (DG §4.6.12)
     diag/         (IDF)      USB console: stats, trace on/off, status, jog, teach limits, nvs dump
   test_host/                 CMake + Unity; links the *_core components; vectors.h from tools/visca/vectors.yaml
@@ -342,7 +343,7 @@ The requested module names map 1:1: `uart_visca`, `visca_dispatch` and `sockets`
 |---|---|---|
 | **Baud 38400, +0 to +4%** | The S3 UART fractional divider (APB 80 MHz) gives an error under 0.01%. Target **+1.0% (38784)** to centre within the window and stay ~1% from the camera's measured baud (final choice after Phase 0 step 5). At boot, `uart_get_baudrate()` is asserted to be within [38400, 39936]; otherwise the firmware refuses to start the link and reports a system error | Host unit test of the divider math; scope bit time 25.8 µs (±0.5%); emulator run at the camera's measured rate |
 | **Reply <10 ms (target <2 ms)** | RX full-threshold 1 byte, ISR in IRAM (`CONFIG_UART_ISR_IN_IRAM`), visca task woken per byte, dispatch <50 µs, reply copied into the TX ring without blocking. No flash, I2C, Wi-Fi or logging in the reply path (traces go via a lock-free ring to `diag` on core 0) | Firmware timestamps RX `FF` → TX-FIFO write and keeps max/avg/histogram (`stats` command); GPIO 21 pulse pair on a logic analyzer; acceptance is **max <2 ms over a 24 h soak** at a 20 ms poll with random motion |
-| **Non-blocking NVS** | FRAM only, so no flash erase stalls. The nvs task writes on change, debounced 500 ms, A/B slot with seq + CRC32 (~1 ms on core 0). OTA/flash writes only in an explicit maintenance mode with Lens Controller traffic absent | Host tests: CRC fail → defaults, torn write → older slot, version migration. On target: hammer setting commands during polls and confirm latency stats are unchanged |
+| **NVS without missing the deadline** | Onboard NVS (one versioned blob, NVS wear-levels across pages and checks a CRC per entry). The core-0 task writes only on change, debounced 500 ms, and only in a *safe window*: right after a reply was queued with nothing pending, or when the link has been idle for over 200 ms (5 s cap). Flash ops pause both cores (no auto-suspend on S3/Winbond in IDF 5.1); the UART RX ISR is in IRAM, so bytes are buffered, not lost | Host tests of the record codec; on target the `diag` stats count replies over 2 ms and 10 ms, and log the reply latency right after each write |
 | **Safe calibration** | On INITIALIZE only: (1) stop, q=2, s=1; (2) IRUN 30–50%, slow (~10–20 motor rpm) toward Wide (direction per REVERSE); (3) stall = encoder lags the commanded position by >2 full steps for 50 ms (primary), DIAG/StallGuard (secondary, above TCOOLTHRS only), max travel (configurable, default 3 motor revs) or a 20 s per-leg timeout; (4) back off, then Tele the same way; (5) check span ≥ minimum (e.g. 30° of ring); (6) soft limits 1–2° of ring inside each stop, using the configured gear ratio; (7) save to NVS, drive to Wide, pos = 0000h; (8) restore IRUN, q=3, s=0, Completion | Host `calib_core` tests with a simulated motor: normal, no Wide stop, no Tele stop, span too small, encoder missing, IF_Clear/Cancel mid-init (→ q=1, pos 0000h). On the bench: a ring held by hand at low IRUN, magnet removed |
 | **Run-time safety** | All targets clamped to soft limits. A continuous encoder-vs-command divergence check → stop, EN off, p=1, u=2, error code, **no auto-retry**. TMC GSTAT/DRV_STATUS polled (overtemperature, short to GND → u=1). Task watchdog on visca and motion; on a motion WDT, EN goes high. Brown-out detector on | Fault-injection scenarios in the emulator (`--inject`); confirm the controller keeps answering every packet while faulted and still accepts INITIALIZE |
 
@@ -485,7 +486,7 @@ This phase starts only when v1 has passed Phases 1–3 on the FR7 and the bench 
 - LMR33630 buck, LM74700 ideal diode, TVS and bulk capacitance;
 - TMC2209 (QFN) with a thermal pad;
 - the MT6701 on the motor-back board;
-- an FRAM chip;
+- persistence in onboard NVS (or FRAM, if the Phase 2 latency stats show flash stalls);
 - test points on every net in the wiring map;
 - a 2 mm+ isolation slot.
 
@@ -496,7 +497,7 @@ It may add a 19.5 V tap input if Decision 2 changes. The firmware change is one 
 ## Decisions (recommended defaults accepted 2026-12-04)
 1. **Build path:** modular v1 on **ESP32-S3-DevKitC-1-N8R8**. RP2040/RP2350 remains the fallback only if ESP32-S3 timing fails.
 2. **Power:** **standalone 12 V 2 A adapter + galvanically isolated RS-232**. No FR7 19.5 V tap in v1.
-3. **Persistence:** **I2C FRAM** (Adafruit 1895 / MB85RC256V). No runtime flash writes.
+3. **Persistence:** ~~I2C FRAM~~ → **onboard ESP32-S3 NVS** (changed 2026-12-05). Writes are timed to safe windows; FRAM is the fallback if late replies appear.
 4. **Skill updated** with the DG §4.7/§7 findings: done 2026-12-04, and the `.skill` package is rebuilt.
 5. **Rent a CDM-SFR** for one afternoon of passive sniffing with `tools/fr7_passive_sniffer.py`, if a rental is available. It is optional, and the open timing items can also come from sniffing our own controller.
 6. **Sniffer hardware:** **two true RS-232 USB adapters, receive-only** (~$30), as wired in `tools/README.md`. No Saleae for now.

@@ -3,7 +3,9 @@
  * Core 1: "visca" task (high priority) owns the UART link, the VISCA core and,
  *         until the TMC2209 motion task exists, the SIMULATED motion backend.
  *         It never logs or waits on I2C.
- * Core 0: "persist" (debounced FRAM writes) and "diag" (USB console stats). */
+ * Core 0: "nvs_store" (debounced NVS writes, timed to safe windows) and "diag".
+ *         NOTE: an internal-flash write pauses BOTH cores; nvs_store waits for
+ *         uart_visca_safe_to_write() so the pause lands between camera requests. */
 #include <stdio.h>
 
 #include "driver/gpio.h"
@@ -13,11 +15,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "fram_i2c.h"
-#include "fram_store.h"
+#include "i2c_bus.h"
+#include "nvs_store.h"
 #include "hardware/pins.h"
 #include "motion_sim.h"
-#include "persist.h"
 #include "uart_visca.h"
 #include "visca.h"
 
@@ -38,7 +39,6 @@ static visca_t s_visca;
 #if !FR7_MOTION_BACKEND
 static motion_sim_t s_motion;
 #endif
-static fram_store_t s_store;
 static volatile uint32_t s_button_inits;
 
 /* ---------------------------------------------------------------- hooks */
@@ -62,7 +62,7 @@ static void hook_motion(void *user, const visca_motion_req_t *req)
 static void hook_settings(void *user, const visca_settings_t *s)
 {
     (void)user;
-    persist_settings_changed(s);
+    nvs_store_set_settings(s->mode, s->reverse, s->indication, s->adjustment);
 #if FR7_MOTION_BACKEND
     motion_hw_post_settings(s->mode, s->reverse == VISCA_ON);
 #endif
@@ -154,6 +154,13 @@ static void diag_task(void *arg)
                  (unsigned long)s_visca.counters.syntax_errors, (unsigned long)s_visca.counters.not_executable,
                  (unsigned long)s_visca.counters.overflows, (unsigned long)st.rx_overflows, s_visca.q, s_visca.p,
                  s_visca.u, s_visca.err, visca_reported_position(&s_visca));
+        nvs_store_stats_t ns;
+        nvs_store_get_stats(&ns);
+        if (ns.writes || ns.errors) {
+            ESP_LOGI(TAG, "NVS writes %lu errors %lu forced %lu | last %lu us max %lu us (reply pause)",
+                     (unsigned long)ns.writes, (unsigned long)ns.errors, (unsigned long)ns.forced,
+                     (unsigned long)ns.last_write_us, (unsigned long)ns.max_write_us);
+        }
         if (s_button_inits != seen_inits) {
             seen_inits = s_button_inits;
             ESP_LOGI(TAG, "KEY button: local INITIALIZE (%lu)", (unsigned long)seen_inits);
@@ -181,23 +188,17 @@ void app_main(void)
     };
     gpio_config(&btn);
 
-    /* persistence */
-    fram_payload_t payload;
-    bool fram_ok = false;
-    if (i2c_bus_init() == ESP_OK) {
-        const fram_io_t io = {.read = fram_i2c_read, .write = fram_i2c_write, .user = NULL};
-        const fram_load_result_t r = fram_store_load(&s_store, &io, &payload);
-        static const char *names[] = {"loaded", "blank (defaults)", "corrupt (defaults)", "not found"};
-        ESP_LOGI(TAG, "FRAM: %s", names[r]);
-        fram_ok = (r != FRAM_IO_ERROR);
-    } else {
-        fram_payload_defaults(&payload);
-        ESP_LOGE(TAG, "I2C bus init failed");
+    /* persistence: onboard NVS flash */
+    nvs_payload_t payload;
+    static const char *names[] = {"loaded", "nothing stored (defaults)", "invalid record (defaults)", "unusable"};
+    const nvs_store_result_t r = nvs_store_init(&payload);
+    ESP_LOGI(TAG, "NVS settings: %s (mode %u, reverse %u, indication %u%s)", names[r], payload.mode,
+             payload.reverse, payload.indication, payload.limits_valid ? ", limits stored" : "");
+    nvs_store_start(uart_visca_safe_to_write);
+
+    if (i2c_bus_init() != ESP_OK) {
+        ESP_LOGE(TAG, "I2C bus init failed (AS5600)");
     }
-    if (!fram_ok) {
-        ESP_LOGW(TAG, "settings will not persist (FRAM missing)");
-    }
-    persist_start(&s_store, &payload, fram_ok);
 
     /* VISCA core */
     visca_config_t cfg;

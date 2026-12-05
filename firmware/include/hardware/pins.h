@@ -47,12 +47,12 @@
 #define PIN_TMC_EN               10  /* active low; external 10 kOhm pull-up keeps driver off at boot */
 #define PIN_TMC_DIAG             11  /* StallGuard, secondary stall input (polarity to confirm) */
 
-/* ---- Shared I2C bus: AS5600 encoder (0x36) + MB85RC256V FRAM (0x50) ---- */
+/* ---- I2C bus: AS5600 encoder (0x36) only. The FRAM (C15) was dropped on 2026-12-05;
+ *      settings live in the onboard NVS flash (components/nvs_store). ---- */
 #define PIN_I2C_SDA              12
 #define PIN_I2C_SCL              13
 #define I2C_BUS_PORT             0
 #define I2C_BUS_HZ               400000
-#define I2C_ADDR_FRAM            0x50
 #define I2C_ADDR_AS5600          0x36
 
 /* ---- Buttons (to GND, internal pull-ups) ---- */
