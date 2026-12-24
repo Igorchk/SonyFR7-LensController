@@ -167,9 +167,9 @@ Isolation is used **in v1 regardless of the power source**. A laptop is always o
 
 Changes found during verification:
 - The TI MAX3232IN (DIP) is replaced by the **SparkFun BOB-11189** breakout (SP3232EB, 3.3 V, caps on board).
-- The MCP1700 is replaced by the **MCP1702-3302E/TO** (13.2 V max in), plus a 1 kΩ dummy load on the B0505S output.
+- The MCP1700 is replaced by the **MCP1702-3302E/TO** (13.2 V max in), plus a 1 kΩ dummy load on the CRE1S0505SC output.
 - The **ADM3251E is dropped**: it needs 5 V and its logic is not ESP32-safe.
-- The isolation barrier is rated **~1.5 kVDC**, set by the B0505S [U].
+- The isolation barrier is rated **~1 kVDC class**, set by the CRE1S0505SC [U].
 - The encoder is a generic **AS5600 I2C module** plus a diametric magnet. Final v1 choices (2026-12-05): Poyiccot RJ-45 breakout (C10), BTT TMC2209 V1.3 (C11), dual-shaft 17HS8401B (C12), AS5600 module + magnet (C13/C14).
 - **C15 FRAM removed:** settings live in the ESP32-S3's onboard NVS.
 
@@ -183,7 +183,7 @@ Bench tools you already need: a DMM, scope, calipers and a spring scale. A logic
 |---|---|---|
 | 1 | CAM_TX | 47 Ω → node A; TVS A–GND_ISO; node A → **JP1** → transceiver **R1IN** (RS-232 side of BOB-11189) |
 | 2 | CAM_RX | transceiver **T1OUT** → **JP1** → node B; TVS B–GND_ISO; node B → 47 Ω → J1.2 |
-| 4, 5 | GND_ISO | Iso ground (B0505S out−, LDO GND, BOB-11189 GND, ADuM GND2) |
+| 4, 5 | GND_ISO | Iso ground (CRE1S0505SC out−, LDO GND, BOB-11189 GND, ADuM GND2) |
 | 3, 6, 7, 8 | — | **No copper.** Cut the pads or leave them unsoldered |
 | Shield | — | 1 nF / 1 MΩ to GND_ISO (optional) |
 
@@ -195,9 +195,9 @@ JP1 is a 2×2 header block that selects A↔R1IN / B↔T1OUT (default) or the cr
 - Take R1IN/T1OUT from the board's RS-232-side pads, checked against SparkFun's schematic before soldering.
 - DIP alternative (MAX3232ECPE+): R1IN 13, T1OUT 14, R1OUT 12, T1IN 11, VCC 16, GND 15, with 100 nF on C1±/C2±/V+/V−.
 
-**ADuM1201 (power and ground per the datasheet):** side 1 is 3V3 / GND_LOGIC (MCU), side 2 is 3V3_ISO / GND_ISO. **Keep ≥2 mm creepage: cut protoboard strips under the adapter and the B0505S. GND_ISO never connects to GND_LOGIC.**
+**ADuM1201 (power and ground per the datasheet):** side 1 is 3V3 / GND_LOGIC (MCU), side 2 is 3V3_ISO / GND_ISO. **Keep ≥2 mm creepage: cut protoboard strips under the adapter and the CRE1S0505SC. GND_ISO never connects to GND_LOGIC.**
 
-**Isolated power:** 5V_LOGIC → B0505S in; B0505S out (1 kΩ dummy load) → MCP1702-3302E → 3V3_ISO.
+**Isolated power:** 5V_LOGIC → CRE1S0505SC in; CRE1S0505SC out (1 kΩ dummy load) → MCP1702-3302E → 3V3_ISO.
 
 **v1 board: LilyGO T-Display-S3, already owned** (bench check 2026-12-05 with esptool):
 - ESP32-S3 (QFN56) rev v0.2, 8 MB PSRAM, 16 MB flash, native USB-Serial/JTAG. The same chip family as the DevKit, so no firmware change beyond `board_pins.h` (`tdisplay_s3`).
@@ -208,14 +208,14 @@ JP1 is a 2×2 header block that selects A↔R1IN / B↔T1OUT (default) or the cr
 
 | Function | GPIO | Peer |
 |---|---|---|
-| VISCA UART TX / RX | 43 / 44 | ADuM side-1 "MCU→iso" input / "iso→MCU" output |
+| VISCA UART TX / RX | 3 / 44 | ADuM side-1 "MCU→iso" input / "iso→MCU" output; 10 kΩ pull-up to 3V3 on GPIO3 |
 | TMC UART TX / RX | 17 / 18 | 1 kΩ → PDN_UART / PDN_UART direct |
 | STEP / DIR / EN | 1 / 2 / 10 | TMC; 10 kΩ pull-up on EN so the driver is disabled at boot |
 | TMC DIAG | 11 | StallGuard (secondary stall input) |
 | I2C SDA / SCL | 12 / 13 | AS5600 (0x36) only, 4.7 kΩ pull-ups (FRAM removed) |
 | JOG+ / JOG− buttons | 16 / 21 | To GND, internal pull-ups |
 | INIT button | 14 | Onboard KEY button |
-| Status LED + latency probe | 3 | LED + 1 kΩ to GND. In latency-test builds it pulses instead (GPIO3 is a strapping pin, so an LED to GND is harmless at boot) |
+| Status LED + latency probe | 43 | LED + 1 kΩ to GND. In latency-test builds it pulses instead. The ROM boot banner only makes it flicker |
 | Power | 5V pin | From the D24V10F5 through the 1N5817 back-feed diode |
 
 The DevKit map below is kept for reference, or if the T-Display-S3 runs out of pins.
@@ -247,7 +247,7 @@ The DevKit map below is kept for reference, or if the T-Display-S3 runs out of p
 **Power tree:**
 - DC jack → 1N5822 → MF-R110 → P6KE18A to GND → 220 µF.
 - The **star GND point** sits at the bulk cap.
-- Branches: VM (TMC2209) and the D24V10F5 → 5V_LOGIC (DevKit 5 V pin and B0505S in).
+- Branches: VM (TMC2209) and the D24V10F5 → 5V_LOGIC (DevKit 5 V pin and CRE1S0505SC in).
 - The motor current returns straight to the star.
 - **Do not back-feed:** while USB is plugged in, check the DevKit schematic for diode-OR on 5 V, or add a Schottky in the 5 V feed [U].
 
@@ -261,7 +261,7 @@ The DevKit map below is kept for reference, or if the T-Display-S3 runs out of p
 5. Run the emulator through the adapter cable: confirm the controller TX swings beyond ±5 V on J1.2, the full scenario suite passes, and the latency stats are <2 ms.
 6. PoE and Ethernet safety:
    - With 3/6/7/8 open, a standards PSE sees no 25 kΩ signature, so it never powers the line.
-   - Passive injectors (4/5 + / 7/8 −, or 1/2 vs 3/6) find no return path. Common-mode voltage is held by the isolation barrier (~1.5 kVDC, B0505S-limited).
+   - Passive injectors (4/5 + / 7/8 −, or 1/2 vs 3/6) find no return path. Common-mode voltage is held by the isolation barrier (~1 kVDC class, CRE1S0505SC-limited).
    - Ethernet signalling into the TVS and receiver is harmless.
    - A wrong plug into the FR7 LAN port (a PD that sources no power) only loads our TX, which is short-circuit-limited.
    - The firmware shows a "no camera" LED pattern if no VISCA traffic arrives for 5 s. That makes a misconnection visible.
@@ -515,7 +515,7 @@ Phase 0 measurements are postponed; Phases 1–2 proceed on defaults. **Stop bef
 
 | Gated step | Needs | Get it from |
 |---|---|---|
-| First connection of anything to the FR7 | TX/RX pin direction, voltage swing; **decide on the GPIO43 ROM boot banner** (the ESP32-S3 prints at 115200 on UART0 TX at every reset: accept it, move VISCA off 43/44, or disable ROM printing via eFuse) | `tools/README.md` steps 2–3; `firmware/include/hardware/pins.h` |
+| First connection of anything to the FR7 | Met: pin direction and swing measured; boot banner kept off the camera by moving VISCA TX to GPIO3 (2026-12-24). Still run the §1.4 checklist | `docs/measurements.md`; `firmware/include/hardware/pins.h` |
 | Buying the gear ring; designing or printing the mount | ring OD (M6), rod spacing/height (M2–M5), clearance (M9) | PLAN Phase 0.2 table |
 | Setting motor run current (IRUN) | ring torque (M8) | M8 → `run_current_ma` in `firmware/components/motion_core/src/motion_core.c` (`motion_params_defaults`, now a PROVISIONAL 400 mA) |
 | Gear ratio and soft limits | throw angle (M7), ring teeth (M6) | M6/M7 → `gear_ratio` (PROVISIONAL 2.8) and `soft_margin_ring_deg` (PROVISIONAL 1.5°), same file |

@@ -18,12 +18,12 @@
  * main board for the touch I2C are harmless here (UART lines idle high; buttons use
  * pull-ups anyway). PIN_TOUCH_FLEX_REMOVED documents the assumption.
  *
- * GPIO43/44 caveat: they are the ESP32-S3 UART0 pins. The ROM bootloader prints a
- * short banner at 115200 baud on GPIO43 at every reset, before our firmware runs.
- * Through the isolator/transceiver that reaches the camera's RX line as noise at the
- * wrong baud rate. Firmware logs go to USB-Serial/JTAG (sdkconfig), so only the ROM
- * banner remains. Decide before the first FR7 connection (Phase 0 gate): accept it,
- * swap VISCA to other pins, or disable ROM printing via eFuse (permanent).
+ * GPIO43 boot banner: 43/44 are the ESP32-S3 UART0 pins, and the ROM bootloader prints a
+ * short banner at 115200 baud on GPIO43 at every reset. VISCA TX therefore sits on GPIO3
+ * (decided 2026-12-24) and GPIO43 drives the status LED, which only flickers. Firmware logs
+ * go to USB-Serial/JTAG (sdkconfig). GPIO3 is a strapping pin (JTAG source select, ignored
+ * with default eFuses); give it an external 10 kOhm pull-up to 3V3 so the line idles at
+ * mark while the chip is in reset.
  *
  * All assignments marked [U] in PLAN.md: verify against LilyGO's pin diagram before soldering.
  */
@@ -32,7 +32,7 @@
 #define PIN_TOUCH_FLEX_REMOVED   1   /* build-time reminder; see above */
 
 /* ---- VISCA link to the camera (UART1 via ADuM1201 + SP3232 transceiver) ---- */
-#define PIN_VISCA_TX             43  /* -> ADuM side-1 "MCU->iso" input -> T1IN  */
+#define PIN_VISCA_TX             3   /* -> ADuM side-1 "MCU->iso" input -> T1IN; 10 kOhm pull-up to 3V3 */
 #define PIN_VISCA_RX             44  /* <- ADuM side-1 "iso->MCU" output <- R1OUT */
 #define VISCA_UART_PORT          1   /* UART_NUM_1 (UART0 left to the ROM) */
 #define VISCA_BAUD_NOMINAL       38400
@@ -61,5 +61,5 @@
 #define PIN_BTN_JOG_MINUS        21  /* (touch RST on touch boards!) */
 
 /* ---- Status LED / latency probe ---- */
-#define PIN_STATUS_PROBE         3   /* LED + 1 kOhm to GND. Strapping pin: fine with a pull-down load.
+#define PIN_STATUS_PROBE         43  /* LED + 1 kOhm to GND. Carries the ROM banner at reset.
                                         Latency builds pulse it: high at RX FF, low after the reply is queued. */

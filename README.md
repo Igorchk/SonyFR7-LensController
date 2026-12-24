@@ -115,7 +115,7 @@ The FR7 is expensive, and the OPTION port also carries tally and other lines. Re
 ## Phase 0 gates
 
 Some steps wait on measurements of the camera and lens. The full table is in [`PLAN.md`](PLAN.md#phase-0-gates-measurements-deferred-2026-12-05). In short:
-- **Before connecting anything to the FR7:** measure the OPTION pin direction and voltage swing, and decide on the GPIO43 ROM boot banner.
+- **Before connecting anything to the FR7:** run the PLAN.md §1.4 checklist. Pin direction and swing are measured (`docs/measurements.md`), and VISCA TX is on GPIO3 to avoid the ROM boot banner.
 - **Before buying the gear ring or designing the mount:** measure the ring OD, the rod geometry and the clearances.
 - **Before driving a lens:** set the motor current, gear ratio and soft limits. They are `PROVISIONAL` in `motion_core.c`.
 - **Before freezing the baud rate and timeouts:** measure the camera's real baud rate and poll interval.

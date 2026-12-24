@@ -4,7 +4,7 @@ The full list, with part numbers and notes, is in [`BOM.csv`](BOM.csv). It was v
 
 | Group | Total | When |
 |---|---|---|
-| `controller` (C1–C25) | **~$93** | **Order now** (C1 MCU already owned: LilyGO T-Display-S3; C15 FRAM removed) |
+| `controller` (C1–C26) | **~$93** | **Order now** (C1 MCU already owned: LilyGO T-Display-S3; C15 FRAM removed) |
 | `bench` (T1–T2) | **~$28** | **Order now**: the emulator adapter for bench testing |
 | `later` (L1–L4) | ~$116 | Only when the camera is available (sniffer, camera cable) |
 | `gated` (G1–G3) | ~$40 | **Do not buy** until the Phase 0 measurements are in (PLAN.md "Phase 0 gates") |
@@ -35,16 +35,16 @@ The UART receive interrupt is in IRAM, so no bytes are lost. Late replies are co
 | Was | Now | Why |
 |---|---|---|
 | TI MAX3232IN (DIP) | **SparkFun BOB-11189** (SP3232EB breakout) | TI no longer lists a DIP MAX3232. The breakout is ESD-hardened, runs at 3.3 V, has its capacitors on board, and costs $7. Alternative: Maxim MAX3232ECPE+ in DIP (~$15) |
-| MCP1700-3302E | **MCP1702-3302E/TO** | The B0505S output rises at light load. The MCP1700 tolerates only 6 V in, while the MCP1702 runs up to 13.2 V. Also added a 1 kΩ dummy load |
+| MCP1700-3302E | **MCP1702-3302E/TO** | The CRE1S0505SC output rises at light load. The MCP1700 tolerates only 6 V in, while the MCP1702 runs up to 13.2 V. Also added a 1 kΩ dummy load |
 | ADM3251E as a single-chip alternative | **Dropped** | It needs 4.5–5.5 V with its isolated supply, and its 5 V logic is not safe for the ESP32 |
-| "2.5 kV barrier" | **~1.5 kVDC** | The B0505S module sets the limit [U]. That is plenty for ground-loop protection |
+| "2.5 kV barrier" | **~1 kVDC class** | The CRE1S0505SC module sets the limit [U]. That is plenty for ground-loop protection |
 | AS5600 generic module | Adafruit 6357, then (2026-12-05) back to a **generic AS5600 module** + diametric magnet | Final choice: a cheaper generic module |
 
 ## Still to check when the parts arrive
 1. ESP32 board revision: is the RGB LED on GPIO48 or GPIO38?
 2. TMC2209: the UART jumper is set, and DIAG polarity (one source says stall = high, another says low).
 3. ADuM1201 ordering guide: confirms 1 forward + 1 reverse channel.
-4. B0505S datasheet: isolation rating and no-load output voltage.
+4. CRE1S0505SC datasheet: isolation rating and no-load output voltage.
 
 ## Sources
 - [ADM3251E datasheet (ADI)](https://wcm-cce.cldnet.analog.com/media/en/technical-documentation/data-sheets/ADM3251E.pdf)
@@ -52,7 +52,7 @@ The UART receive interrupt is in IRAM, so no bytes are lost. Late replies are co
 - [MAX3232ECPE at DigiKey](https://www.digikey.com/en/products/detail/analog-devices-inc-maxim-integrated/MAX3232EEPE/1512691)
 - [SparkFun BOB-11189](https://www.sparkfun.com/products/11189)
 - [ADuM1200/1201 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/ADUM1200_1201.pdf)
-- [Mornsun B0505S-1WR3 datasheet listing](https://www.radiolocman.com/datasheet/data.html?di=678259)
+- Murata CRE1 series datasheet (CRE1S0505SC): add a link when ordering
 - [MCP1702-3302E/TO (RS)](https://sg.rs-online.com/web/p/voltage-regulators/0403850)
 - [Bourns MF-R110 (Arrow)](https://www.arrow.com/en/products/mf-r110/bourns?region=nac)
 - [Pololu D24V10F5](https://www.pololu.com/product/2831)

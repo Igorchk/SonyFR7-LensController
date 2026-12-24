@@ -7,7 +7,7 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 
 # Debug console on the native USB-Serial/JTAG (CDC) port, NOT UART0:
-# GPIO43/44 (UART0 pins) carry the VISCA link.
+# GPIO43/44 (UART0 pins) carry the status LED and VISCA RX.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # Timing: 1 ms tick, UART ISR in IRAM so flash cache stalls cannot delay RX.

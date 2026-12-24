@@ -1,4 +1,4 @@
-/* VISCA UART: 38400 8N1 with +1 % baud trim on GPIO43/44 (UART1).
+/* VISCA UART: 38400 8N1 with +1 % baud trim on GPIO3 (TX) / GPIO44 (RX), UART1.
  * RX ISR in IRAM, 1-byte FIFO threshold, driver ring buffers. Only the VISCA task
  * calls read/write, so packets never interleave on the wire. */
 #pragma once
