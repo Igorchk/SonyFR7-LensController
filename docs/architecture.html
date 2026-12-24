@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sony FR7 Lens Servo Architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Single dark theme by design (presentation). Layout: header + badges, mode bar, diagram (left) + inspector (right), stacking below 1280px. */
+:root {
+  --bg: #0B0F19;
+  --panel: #101727;
+  --card: #141C2D;
+  --line: #24304A;
+  --text: #E6EAF2;
+  --muted: #93A0B8;
+  --amber: #F2B544;
+  --cyan: #3CC3F0;
+  --emerald: #34D399;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-body); }
+body { min-height: 100%; }
+.wrap { max-width: 1760px; margin: 0 auto; padding: 28px 24px 40px; display: flex; flex-direction: column; gap: 20px; }
+header h1 { margin: 0; font-size: clamp(22px, 2.6vw, 32px); font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; }
+header p.sub { margin: 6px 0 0; color: var(--muted); font-size: 16px; }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.badge { font-family: var(--font-mono); font-size: 13px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+.badge b { font-weight: 500; }
+.badge.a { border-color: color-mix(in srgb, var(--amber) 45%, transparent); color: var(--amber); }
+.badge.b { border-color: color-mix(in srgb, var(--cyan) 45%, transparent); color: var(--cyan); }
+.badge.c { border-color: color-mix(in srgb, var(--emerald) 45%, transparent); color: var(--emerald); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.toolbar .lbl { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.seg button { font: 500 14px var(--font-body); color: var(--muted); background: transparent; border: 0; border-radius: 7px; padding: 7px 13px; cursor: pointer; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: #1D2740; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.seg button[data-m="power"][aria-pressed="true"] { color: var(--amber); }
+.seg button[data-m="visca"][aria-pressed="true"] { color: var(--emerald); }
+.seg button[data-m="motor"][aria-pressed="true"] { color: var(--cyan); }
+button:focus-visible, .node:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (min-width: 1280px) { .main { grid-template-columns: minmax(0, 1fr) 390px; } }
+.diagram { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 860px; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 10px 6px 2px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.legend svg { width: 34px; min-width: 0; height: 10px; }
+.hint { font-size: 13px; color: var(--muted); }
+kbd { font-family: var(--font-mono); font-size: 12px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; background: var(--card); color: var(--text); }
+
+/* SVG */
+.zone-title { font: 700 13px var(--font-body); letter-spacing: .09em; text-transform: uppercase; }
+.side-lbl { font: 600 11px var(--font-body); letter-spacing: .08em; fill: var(--muted); }
+.note { font: 400 12px var(--font-body); fill: var(--muted); }
+.wlabel { font: 500 11.5px var(--font-mono); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.node { cursor: pointer; }
+.node .body { fill: var(--card); stroke-width: 1.2; transition: stroke-width .15s; }
+.node:hover .body { stroke-width: 2; }
+.node.sel .body { stroke-width: 2.6; }
+.node .t1 { font: 600 14px var(--font-body); fill: var(--text); }
+.node .t2 { font: 500 12.5px var(--font-mono); }
+.node .t3 { font: 400 11.5px var(--font-body); fill: var(--muted); }
+.grp { transition: opacity .2s ease; }
+.dim { opacity: .14; }
+@media (prefers-reduced-motion: reduce) { .grp, .node .body { transition: none; } }
+
+/* Inspector */
+.insp { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+@media (min-width: 1280px) { .insp { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; } }
+.walk { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.walk button { font: 500 14px var(--font-body); color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+.walk button:hover { border-color: #3A4868; }
+.walk button:disabled { opacity: .4; cursor: default; }
+.walk .count { font-family: var(--font-mono); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.insp h2 { margin: 2px 0 0; font-size: 21px; font-weight: 600; text-wrap: balance; }
+.pn { font-family: var(--font-mono); font-size: 14px; margin-top: 4px; word-break: break-word; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 12.5px; padding: 4px 9px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); color: var(--muted); }
+.insp h3 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; }
+.insp p { margin: 0; font-size: 15px; line-height: 1.55; max-width: 65ch; }
+.caveat { border-left: 3px solid var(--amber); background: color-mix(in srgb, var(--amber) 7%, transparent); padding: 9px 12px; border-radius: 0 8px 8px 0; font-size: 14px; line-height: 1.5; }
+.links { display: flex; flex-wrap: wrap; gap: 6px; }
+.links button { font: 500 13px var(--font-body); color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+.links button:hover { border-color: #3A4868; }
+.zonecards { display: flex; flex-direction: column; gap: 10px; }
+.zonecard { text-align: left; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+.zonecard strong { display: block; font-size: 14px; margin-bottom: 3px; }
+.zonecard span { font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+footer { font-size: 13px; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script>
+const { useState, useEffect, useMemo } = React;
+const html = htm.bind(React.createElement);
+
+const COL = { A: "var(--amber)", B: "var(--cyan)", C: "var(--emerald)", X: "#C9D2E3" };
+const HEX = { A: "#F2B544", B: "#3CC3F0", C: "#34D399", X: "#C9D2E3" };
+const ZONE_NAME = {
+  A: "Zone A · 12 V power & input protection",
+  B: "Zone B · Controller & closed-loop drive",
+  C: "Zone C · Isolated FR7 RS-232 interface",
+  X: "External · the camera",
+};
+
+/* ---------------- blocks ---------------- */
+const NODES = [
+  { id: "dc", z: "A", x: 40, y: 60, w: 160, h: 70, l: ["12 V DC input", "2 A · 5.5×2.1 mm", "12 V, centre +"],
+    title: "12 V DC input", part: "12 V 2 A regulated adapter · 5.5 × 2.1 mm centre-positive panel jack", dom: "12 V",
+    what: "A safety-listed 12 V wall adapter powers the whole controller. Nothing is taken from the camera.",
+    why: "A separate supply keeps the controller completely out of the FR7's power path, so it works the same on brick and PoE++ installs. 12 V is plenty to drive a NEMA 17 at zoom speeds, and hot-plug ringing (up to ~2×, 24 V) stays below the TMC2209's 29 V absolute maximum." },
+  { id: "d1", z: "A", x: 250, y: 60, w: 160, h: 70, l: ["Reverse-polarity", "1N5822 · 40 V 3 A", "series Schottky"],
+    title: "Reverse-polarity diode", part: "1N5822 · Schottky 40 V 3 A", dom: "12 V in → 12 V (≈0.4 V drop)",
+    what: "A series Schottky diode only lets current flow when the plug is the right way round.",
+    why: "It sits first on purpose. If the plug were reversed and a unidirectional TVS came before this diode, the TVS would conduct like an ordinary diode and short the adapter directly. Blocking reverse polarity first protects everything behind it. A Schottky drops only about 0.4 V at the motor's current.",
+    caveat: "Order matters: diode → fuse → TVS. Putting the unidirectional TVS ahead of the diode turns a reversed plug into a dead short." },
+  { id: "ptc", z: "A", x: 460, y: 60, w: 160, h: 70, l: ["Resettable fuse", "MF-R110 · 1.1 A", "trips at 2.2 A"],
+    title: "Resettable polyfuse", part: "Bourns MF-R110 · 1.1 A hold, 2.2 A trip, 30 V", dom: "12 V",
+    what: "The fuse heats up and goes high-resistance when too much current flows, then resets once it cools.",
+    why: "It limits fault current from a shorted driver, a wiring mistake or a stalled motor, with nothing to replace afterwards. It sits before the TVS, so a sustained over-voltage that the TVS clamps trips the fuse instead of overheating the TVS." },
+  { id: "tvs", z: "A", x: 670, y: 60, w: 160, h: 70, l: ["Surge clamp (TVS)", "P6KE18A · 600 W", "12 V rail → GND"],
+    title: "Unidirectional TVS diode", part: "Littelfuse P6KE18A · 600 W, VRWM ≈15.3 V", dom: "12 V rail, clamps to GND",
+    what: "This diode does nothing at 12 V and turns on hard above about 17 V, dumping the spike to ground.",
+    why: "Plugging a live adapter into a board with big capacitors makes the input ring. The TVS keeps the motor driver's supply clear of its 29 V absolute maximum. Its stand-off voltage (15.3 V) sits safely above the 12 V rail." },
+  { id: "bulk", z: "A", x: 880, y: 60, w: 160, h: 70, l: ["Bulk capacitor", "EEU-FC1V221", "220 µF 35 V"],
+    title: "Bulk capacitor & star ground", part: "Panasonic EEU-FC1V221 · 220 µF 35 V low-ESR", dom: "12 V",
+    what: "A large reservoir capacitor supplies the motor's current pulses and smooths the input.",
+    why: "It damps hot-plug ringing together with the TVS. Its ground terminal is the star point where the motor return and the logic return meet, so motor current never flows through the logic ground." },
+  { id: "vmot", z: "A", x: 1000, y: 175, w: 160, h: 70, l: ["VMOT rail", "EEU-FR1V101", "12 V + 100 µF"],
+    title: "12 V motor rail (VMOT)", part: "Panasonic EEU-FR1V101 · 100 µF 35 V at the driver's VM pins", dom: "12 V",
+    what: "This branch feeds the stepper driver, with its own capacitor soldered right at the driver's power pins.",
+    why: "The TMC2209 chops the coil current at high frequency. A local low-ESR capacitor keeps those current spikes on a short loop and protects the driver from supply inductance. StepStick boards carry only small capacitors of their own." },
+  { id: "buck", z: "A", x: 460, y: 175, w: 160, h: 70, l: ["5 V buck", "Pololu D24V10F5", "12 V → 5 V · 1 A"],
+    title: "5 V step-down regulator", part: "Pololu 2831 · D24V10F5 · 5 V 1 A, 5.1–36 V in", dom: "12 V → 5 V",
+    what: "A switching regulator turns 12 V into 5 V for the electronics.",
+    why: "A switcher is efficient. A linear regulator dropping 12 V to 5 V would waste most of the power as heat. One 1 A rail is enough for the ESP32-S3 board and the isolated converter, with headroom." },
+  { id: "d2", z: "A", x: 250, y: 175, w: 160, h: 70, l: ["Back-feed diode", "1N5817", "Schottky 1 A"],
+    title: "Back-feed protection diode", part: "1N5817 · Schottky 20 V 1 A", dom: "5 V",
+    what: "A diode in the 5 V feed stops current flowing backwards into the regulator.",
+    why: "During bring-up the board is also plugged into a laptop over USB. Without this diode, the laptop's USB 5 V and the buck output would push against each other. The Schottky keeps the drop small (~0.3 V)." },
+  { id: "v5", z: "A", x: 40, y: 175, w: 160, h: 70, l: ["5 V logic rail", "→ MCU · iso DC-DC", "≈4.7 V after diode"],
+    title: "5 V logic rail", part: "Distribution: T-Display-S3 5 V pin + CRE1S0505SC input", dom: "≈4.7 V (5 V minus the Schottky drop)",
+    what: "The 5 V rail powers the microcontroller board and the isolated DC-DC converter that feeds the camera-side circuit.",
+    why: "Both loads sit on the non-isolated side, so they share the logic ground. The isolated converter then makes a separate supply for the camera side." },
+
+  { id: "mcu", z: "B", x: 640, y: 360, w: 200, h: 110, l: ["Controller (MCU)", "LilyGO T-Display-S3", "ESP32-S3 · 3.3 V logic", "core 1: VISCA · core 0: motion", "screen & touch flex removed"],
+    title: "Microcontroller", part: "LilyGO T-Display-S3 · ESP32-S3R8, 16 MB flash, 8 MB PSRAM", dom: "5 V in · 3.3 V logic",
+    what: "The brain. It answers the camera's VISCA commands and drives the motor, closing the loop with the encoder.",
+    why: "The ESP32-S3 has two cores. Core 1 runs only the VISCA task, so every camera packet gets a reply within the 10 ms deadline (target under 2 ms). Core 0 runs the 1 kHz motion loop and settings storage. Its built-in USB gives logs and flashing over one cable. The display and touch flex are removed to free GPIO 16/17/18/21. The onboard KEY button triggers a manual INITIALIZE.",
+    caveat: "Pins: VISCA UART1 TX 3 (10 kΩ pull-up) / RX 44 · status LED 43 · TMC UART2 17/18 · STEP 1 · DIR 2 · EN 10 · DIAG 11 · I²C SDA 12 / SCL 13." },
+  { id: "tmc", z: "B", x: 940, y: 360, w: 200, h: 90, l: ["Stepper driver", "BTT TMC2209 V1.3", "StealthChop2 · 256 µstep", "UART · STEP/DIR · DIAG"],
+    title: "Stepper driver", part: "BIGTREETECH TMC2209 V1.3 · Rsense 0.11 Ω", dom: "12 V motor · 3.3 V logic",
+    what: "It turns step and direction pulses into smooth, current-controlled coil drive for the motor.",
+    why: "StealthChop2 is a voltage-mode chopper that is almost silent at zoom speeds. That matters on set, where the camera's microphones would pick up a whining motor. The firmware sends 64 microsteps per full step and the driver interpolates to 256, so even slow creeps look smooth. Current, microstepping and fault flags go over a single-wire UART. Steps come from a hardware timer, so they never wait on other code.",
+    caveat: "StallGuard (DIAG) is the secondary stall input. The primary one is the encoder check. Run current is provisional (400 mA) until the lens ring torque is measured." },
+  { id: "motor", z: "B", x: 940, y: 560, w: 200, h: 80, l: ["NEMA 17 motor", "17HS8401B dual shaft", "1.8 A · 42×42×48 mm"],
+    title: "Stepper motor", part: "XUNKUANER 17HS8401B · NEMA 17, 1.8°, 42×42×48 mm, 1.8 A, dual shaft", dom: "12 V via driver (current-limited)",
+    what: "The motor that turns the zoom. A pinion on the front shaft drives the lens gear, and a magnet on the rear shaft feeds the encoder.",
+    why: "A dual-shaft motor lets the encoder watch the actual rotation with no extra gears or couplings. Running it well below its 1.8 A rating keeps it cool and quiet, with torque to spare for a stiff zoom ring." },
+  { id: "lens", z: "B", x: 940, y: 740, w: 200, h: 70, l: ["Lens zoom ring", "0.8 MOD gear ring", "on 15 mm rod mount"],
+    title: "Lens zoom ring & mechanics", part: "0.8 MOD gear ring + 40T pinion · 15 mm rod clamp + sprung swing arm", dom: "mechanical",
+    what: "A gear ring on the lens's zoom ring meshes with the motor pinion. The motor hangs from the 15 mm rods on a spring-loaded arm.",
+    why: "0.8 MOD is the cinema follow-focus standard, so off-the-shelf rings fit. The sprung arm keeps the mesh without forcing it, and a lever lets you disengage for manual zoom. Soft limits stop the motor just short of the lens's hard stops.",
+    caveat: "Gear ratio (2.8) and soft-limit margin (1.5°) are provisional. They wait on measuring the ring diameter, throw angle and torque." },
+  { id: "enc", z: "B", x: 640, y: 560, w: 200, h: 70, l: ["Magnetic encoder", "AS5600 · 12-bit", "I²C 0x36 · read 500 Hz"],
+    title: "Closed-loop encoder", part: "AS5600 module (12-bit, 4096 counts/rev) + 6 × 2.5 mm diametric magnet", dom: "3.3 V · I²C 400 kHz",
+    what: "A contactless sensor reads the angle of a magnet glued to the motor's rear shaft, 500 times a second.",
+    why: "Steppers can silently lose steps. Comparing the commanded position with the measured one catches a slip or stall at once. The controller then stops and reports a rotation error to the camera instead of drifting. The same check finds the lens's hard stops during INITIALIZE, so Wide (0000h) is the same physical place every time and presets land where they were stored.",
+    caveat: "Turning the ring by hand is detected, but today the firmware reports it as a fault; it doesn't follow the new position." },
+
+  { id: "cre1", z: "C", x: 360, y: 370, w: 140, h: 70, l: ["Isolated DC-DC", "CRE1S0505SC", "5 V → 5 V iso · 1 W"],
+    title: "Isolated DC-DC converter", part: "Murata CRE1S0505SC · 5 V → 5 V 1 W, unregulated + 1 kΩ preload", dom: "5 V (logic) → 5 V (isolated)",
+    what: "This small transformer module carries power across the isolation barrier with no copper connection between its two sides.",
+    why: "The camera-side transceiver needs power, but its ground must never touch the controller's ground. The module is unregulated, and its output rises at very light load. The 1 kΩ preload (~5 mA) holds it near 5 V for the LDO behind it.",
+    caveat: "The system's isolation rating is set by the weaker of this module and the ADuM1201. Check the CRE1S0505SC datasheet rating; this class is typically about 1 kVDC, below the ADuM1201's 2.5 kV rms." },
+  { id: "ldo", z: "C", x: 192, y: 370, w: 140, h: 70, l: ["3.3 V iso LDO", "MCP1702-3302E", "3V3_ISO · 1 µF X7R"],
+    title: "Isolated 3.3 V regulator", part: "Microchip MCP1702-3302E/TO + 1 µF X7R (FG28X7R1E105KRT00) in/out", dom: "5 V iso → 3.3 V iso",
+    what: "A low-dropout regulator makes a clean 3.3 V supply on the camera side for the RS-232 chip and the isolator's second half.",
+    why: "The MCP1702 accepts up to 13.2 V in, unlike the MCP1700's 6 V. That leaves margin if the unregulated converter's output rises. Its 2 µA quiescent current adds almost nothing to the converter's 1 W budget." },
+  { id: "adum", z: "C", x: 360, y: 505, w: 140, h: 70, l: ["Digital isolator", "ADUM1201WSRZ", "2 ch · 2.5 kV rms"],
+    title: "Digital isolator", part: "Analog Devices ADuM1201 (ADUM1201WSRZ) · 1 forward + 1 reverse channel", dom: "3.3 V logic ⟷ 3.3 V iso",
+    what: "It passes the serial TX and RX signals across the barrier, using tiny on-chip transformers instead of a wire.",
+    why: "A shared ground between the controller and the camera, especially with a laptop on USB and a motor drawing amps, forms a ground loop. Motor noise and fault current could flow into the FR7's serial port. The isolator breaks that loop: data crosses, current can't. On the protoboard, keep at least 2 mm of clearance between the two ground areas.",
+    caveat: "The ADuM1201 is rated 2.5 kV rms for 1 minute. The isolated DC-DC alongside it may have a lower rating." },
+  { id: "max", z: "C", x: 192, y: 505, w: 140, h: 70, l: ["RS-232 driver", "MAX3232", "TTL ↔ ±RS-232"],
+    title: "RS-232 level shifter", part: "MAX3232-class transceiver (SP3232EB breakout) · 3.3 V, charge pump", dom: "3.3 V TTL ⟷ ±5.5 V RS-232",
+    what: "It converts between 3.3 V logic and the higher, bipolar voltages the camera's RS-232 port uses.",
+    why: "The FR7's OPTION port speaks real RS-232 levels, not 3.3 V logic. A charge pump makes about ±5.5 V from the 3.3 V isolated rail, so no extra supply is needed. Bus-pin ESD protection depends on the exact variant." },
+  { id: "res", z: "C", x: 36, y: 505, w: 140, h: 70, l: ["Series 47 Ω", "47 Ω × 2", "TX and RX lines"],
+    title: "Series line resistors", part: "47 Ω ¼ W metal film × 2", dom: "RS-232 lines",
+    what: "A small resistor in each data line.",
+    why: "It limits the current that can flow into the TVS and the transceiver during a surge, ESD hit or miswire. At 38,400 baud the extra resistance has no effect on the signal." },
+  { id: "tvs2", z: "C", x: 36, y: 625, w: 140, h: 70, l: ["Line TVS", "P6KE18CA × 2", "bidirectional"],
+    title: "Bidirectional TVS diodes", part: "Littelfuse P6KE18CA × 2 · 600 W, VRWM ≈15.3 V", dom: "±RS-232 to GND_ISO",
+    what: "One clamp diode per data line, from the line to the isolated ground.",
+    why: "RS-232 swings both positive and negative, so the clamp must be bidirectional. A unidirectional part would conduct on every negative bit. The 15.3 V stand-off sits just above the ±15 V RS-232 maximum, so normal data is untouched. ESD from handling the cable, or transients from long cable runs, are absorbed before they reach either the transceiver or the camera." },
+  { id: "fr7", z: "X", x: 36, y: 740, w: 140, h: 90, l: ["Sony FR7", "OPTION · RJ-45", "VISCA 38400 8N1", "1·2 data · 4·5 GND"],
+    title: "Sony ILME-FR7 OPTION port", part: "RJ-45 · Sony 3rd-party lens controller protocol (VISCA)", dom: "RS-232 · GND_ISO = pins 4/5",
+    what: "The camera is the master. It polls the controller and sends zoom commands from the Web App, the RM-IP500 joystick, the IR remote and PTZ presets.",
+    why: "Only pins 1, 2, 4 and 5 are wired; 3, 6, 7 and 8 carry tally and other lines and get no copper at all. The controller answers as device 1 with two command sockets, at +1 % baud (38,784) inside Sony's +0…+4 % window. It replies within 10 ms even while faulted.",
+    caveat: "Pin direction (which of 1/2 is camera TX) and the voltage swing are still to be measured before the first connection." },
+];
+const NODE = Object.fromEntries(NODES.map(n => [n.id, n]));
+
+/* ---------------- connections ---------------- */
+// k: p = power (thick), s = signal, m = mechanical/magnetic (dotted). a: arrow end | both | none
+const WIRES = [
+  { id: "w1", f: "dc", t: "d1", c: "A", k: "p", fl: ["power"], pts: [[200,95],[250,95]] },
+  { id: "w2", f: "d1", t: "ptc", c: "A", k: "p", fl: ["power"], pts: [[410,95],[460,95]] },
+  { id: "w3", f: "ptc", t: "tvs", c: "A", k: "p", fl: ["power"], pts: [[620,95],[670,95]] },
+  { id: "w4", f: "tvs", t: "bulk", c: "A", k: "p", fl: ["power"], pts: [[830,95],[880,95]] },
+  { id: "w5", f: "bulk", t: "buck", c: "A", k: "p", fl: ["power"], pts: [[960,130],[960,152],[540,152],[540,175]], dot: [960,152] },
+  { id: "w6", f: "bulk", t: "vmot", c: "A", k: "p", fl: ["power", "motor"], pts: [[960,130],[960,152],[1080,152],[1080,175]] },
+  { id: "w7", f: "buck", t: "d2", c: "A", k: "p", fl: ["power"], pts: [[460,210],[410,210]] },
+  { id: "w8", f: "d2", t: "v5", c: "A", k: "p", fl: ["power"], pts: [[250,210],[200,210]] },
+  { id: "w9", f: "v5", t: "mcu", c: "A", k: "p", fl: ["power"], pts: [[120,245],[120,292],[610,292],[610,380],[640,380]], lab: ["5 V logic", 300, 286, "middle"] },
+  { id: "w10", f: "v5", t: "cre1", c: "A", k: "p", fl: ["power", "visca"], pts: [[540,292],[540,405],[500,405]], dot: [540,292] },
+  { id: "w11", f: "vmot", t: "tmc", c: "A", k: "p", fl: ["power", "motor"], pts: [[1080,245],[1080,360]], lab: ["12 V VMOT", 1090, 298, "start"] },
+
+  { id: "w12", f: "mcu", t: "tmc", c: "B", k: "s", fl: ["motor"], pts: [[840,385],[940,385]], lab: ["STEP/DIR/EN", 890, 389, "middle"] },
+  { id: "w13", f: "mcu", t: "tmc", c: "B", k: "s", a: "both", fl: ["motor"], pts: [[840,410],[940,410]], lab: ["UART", 890, 414, "middle"] },
+  { id: "w14", f: "tmc", t: "mcu", c: "B", k: "s", fl: ["motor"], pts: [[940,435],[840,435]], lab: ["DIAG", 890, 439, "middle"] },
+  { id: "w15", f: "tmc", t: "motor", c: "B", k: "p", fl: ["motor"], pts: [[1040,450],[1040,560]], lab: ["coils A · B", 1050, 509, "start"] },
+  { id: "w16", f: "motor", t: "enc", c: "B", k: "m", fl: ["motor"], pts: [[940,600],[840,600]], lab: ["magnet", 890, 604, "middle"] },
+  { id: "w17", f: "enc", t: "mcu", c: "B", k: "s", fl: ["motor"], pts: [[740,560],[740,470]], lab: ["I²C", 750, 519, "start"] },
+  { id: "w18", f: "motor", t: "lens", c: "B", k: "m", fl: ["motor"], pts: [[1040,640],[1040,740]], lab: ["0.8 MOD pinion", 1050, 694, "start"] },
+
+  { id: "w19", f: "cre1", t: "ldo", c: "C", k: "p", fl: ["power", "visca"], pts: [[360,405],[332,405]] },
+  { id: "w20", f: "ldo", t: "max", c: "C", k: "p", fl: ["power", "visca"], pts: [[262,440],[262,505]], lab: ["3V3_ISO", 254, 476, "end"] },
+  { id: "w21", f: "ldo", t: "adum", c: "C", k: "p", fl: ["power", "visca"], pts: [[262,470],[395,470],[395,505]], dot: [262,470] },
+  { id: "w22", f: "adum", t: "max", c: "C", k: "s", fl: ["visca"], pts: [[360,528],[332,528]] },
+  { id: "w23", f: "max", t: "adum", c: "C", k: "s", fl: ["visca"], pts: [[332,552],[360,552]] },
+  { id: "w24", f: "mcu", t: "adum", c: "C", k: "s", fl: ["visca"], pts: [[640,440],[560,440],[560,528],[500,528]], lab: ["UART1", 530, 497, "middle"] },
+  { id: "w25", f: "adum", t: "mcu", c: "C", k: "s", fl: ["visca"], pts: [[500,552],[580,552],[580,455],[640,455]] },
+  { id: "w26", f: "max", t: "res", c: "C", k: "s", a: "none", fl: ["visca", "power"], pts: [[192,540],[176,540]] },
+  { id: "w27", f: "res", t: "tvs2", c: "C", k: "s", a: "none", fl: ["visca", "power"], pts: [[106,575],[106,625]] },
+  { id: "w28", f: "tvs2", t: "fr7", c: "C", k: "s", a: "both", fl: ["visca"], pts: [[106,695],[106,740]], lab: ["pins 1 · 2", 116, 722, "start"] },
+];
+
+const FLOWS = {
+  all: { label: "All systems" },
+  power: { label: "Power & surge protection", z: "A",
+    nodes: ["dc","d1","ptc","tvs","bulk","vmot","buck","d2","v5","mcu","tmc","cre1","ldo","res","tvs2"],
+    what: "12 V enters through reverse-polarity, over-current and over-voltage protection, then splits into the motor rail and a 5 V logic rail. An isolated converter makes a separate 3.3 V supply for the camera side.",
+    why: "Every fault the outside world can deliver (a reversed plug, a short, hot-plug ringing, ESD on the camera cable) has a part that absorbs it before it reaches the driver, the microcontroller or the FR7." },
+  visca: { label: "VISCA isolated telemetry", z: "C",
+    nodes: ["mcu","adum","cre1","ldo","max","res","tvs2","fr7"],
+    what: "Camera commands arrive on RS-232, pass the protection, get shifted to 3.3 V, cross the isolation barrier and reach the ESP32-S3's UART1. Replies take the same path back.",
+    why: "The only connection to the FR7 is this isolated, clamped pair of wires, so ground loops and motor noise can't reach the camera's serial port. The VISCA task runs alone on core 1, so replies stay inside the 10 ms deadline." },
+  motor: { label: "Closed-loop motor control", z: "B",
+    nodes: ["mcu","tmc","motor","lens","enc","vmot"],
+    what: "The ESP32-S3 plans a smooth move and sends steps to the TMC2209, which drives the motor and turns the zoom ring. The AS5600 reads the motor angle back over I²C.",
+    why: "Commanded and measured position are compared continuously. A slip or stall stops the motor and reports an error instead of drifting. Hard-stop homing gives a repeatable Wide reference, so presets return to the same framing." },
+};
+
+const STEPS = ["dc","d1","ptc","tvs","bulk","vmot","buck","d2","v5","mcu","tmc","motor","lens","enc","cre1","ldo","adum","max","res","tvs2","fr7"];
+
+/* ---------------- rendering ---------------- */
+const path = pts => "M" + pts.map(p => p.join(" ")).join(" L ");
+
+function Wire({ w, on }) {
+  const color = COL[w.c];
+  const sw = w.k === "p" ? 3 : 2;
+  const dash = w.k === "m" ? "2 5" : null;
+  const a = w.a || "end";
+  const mk = `url(#ah-${w.c})`;
+  return html`<g className=${"grp" + (on ? "" : " dim")}>
+    <path d=${path(w.pts)} fill="none" stroke=${color} strokeWidth=${w.k === "m" ? 2.6 : sw}
+      strokeDasharray=${dash} strokeLinecap=${w.k === "m" ? "round" : "butt"} strokeLinejoin="round"
+      markerEnd=${a !== "none" ? mk : null} markerStart=${a === "both" ? mk : null} />
+    ${w.dot && html`<circle cx=${w.dot[0]} cy=${w.dot[1]} r="4.5" fill=${color} />`}
+    ${w.lab && html`<text className="wlabel" x=${w.lab[1]} y=${w.lab[2]} textAnchor=${w.lab[3]} fill=${color}>${w.lab[0]}</text>`}
+  </g>`;
+}
+
+function Node({ n, on, sel, onPick }) {
+  const color = COL[n.z];
+  const cx = n.x + n.w / 2;
+  const ys = [23, 42, 59, 77, 95];
+  const key = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(n.id); } };
+  return html`<g className=${"grp node" + (on ? "" : " dim") + (sel ? " sel" : "")} tabIndex="0" role="button"
+      aria-label=${n.title + ", " + n.part} aria-pressed=${sel ? "true" : "false"}
+      onClick=${e => { e.stopPropagation(); onPick(n.id); }} onKeyDown=${key}
+      style=${sel ? { filter: `drop-shadow(0 0 10px ${HEX[n.z]}66)` } : null}>
+    <rect className="body" x=${n.x} y=${n.y} width=${n.w} height=${n.h} rx="10" stroke=${color}
+      strokeOpacity=${sel ? 1 : 0.55} strokeDasharray=${n.z === "X" ? "5 4" : null} />
+    <rect x=${n.x + 12} y=${n.y} width=${n.w - 24} height="3" rx="1.5" fill=${color} />
+    ${n.l.map((t, i) => html`<text key=${i} x=${cx} y=${n.y + ys[i]} textAnchor="middle"
+        className=${i === 0 ? "t1" : i === 1 ? "t2" : "t3"} fill=${i === 1 ? color : null}>${t}</text>`)}
+  </g>`;
+}
+
+function Diagram({ mode, sel, onPick, onClear }) {
+  const { nOn, wOn } = useMemo(() => {
+    if (sel) {
+      const ws = WIRES.filter(w => w.f === sel || w.t === sel);
+      return { nOn: new Set([sel, ...ws.flatMap(w => [w.f, w.t])]), wOn: new Set(ws.map(w => w.id)) };
+    }
+    if (mode !== "all") {
+      return { nOn: new Set(FLOWS[mode].nodes), wOn: new Set(WIRES.filter(w => w.fl.includes(mode)).map(w => w.id)) };
+    }
+    return { nOn: null, wOn: null };
+  }, [mode, sel]);
+  const nodeOn = id => !nOn || nOn.has(id);
+  const wireOn = id => !wOn || wOn.has(id);
+  const zoneOn = z => !nOn || NODES.some(n => n.z === z && nOn.has(n.id));
+
+  return html`<svg viewBox="0 0 1200 880" role="img" onClick=${onClear}
+      aria-label="Block diagram: 12 V protected power splits into a motor rail and a 5 V logic rail; the ESP32-S3 drives a TMC2209 and NEMA 17 with an AS5600 encoder in closed loop; VISCA reaches the Sony FR7 through an isolated RS-232 interface.">
+    <defs>
+      ${["A","B","C"].map(z => html`<marker key=${z} id=${"ah-" + z} viewBox="0 0 10 10" refX="9" refY="5"
+          markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill=${HEX[z]} /></marker>`)}
+    </defs>
+
+    <g className=${"grp" + (zoneOn("A") ? "" : " dim")}>
+      <rect x="20" y="20" width="1160" height="262" rx="14" fill="rgba(242,181,68,0.035)" stroke="rgba(242,181,68,0.45)" />
+      <text className="zone-title" x="36" y="46" fill=${COL.A}>A · 12 V main power & input protection</text>
+    </g>
+    <g className=${"grp" + (zoneOn("C") || zoneOn("X") ? "" : " dim")}>
+      <rect x="20" y="305" width="580" height="555" rx="14" fill="rgba(52,211,153,0.035)" stroke="rgba(52,211,153,0.45)" />
+      <text className="zone-title" x="36" y="331" fill=${COL.C}>C · Isolated FR7 RS-232 interface</text>
+      <line x1="430" y1="352" x2="430" y2="852" stroke=${COL.C} strokeWidth="2" strokeDasharray="9 6" />
+      <text className="zone-title" transform="translate(447 700) rotate(-90)" textAnchor="middle" fill=${COL.C} style=${{ fontSize: "11.5px" }}>2.5 kV galvanic isolation barrier</text>
+      <text className="side-lbl" x="418" y="848" textAnchor="end">◂ CAMERA SIDE · GND_ISO</text>
+      <text className="side-lbl" x="456" y="848">MCU SIDE ▸</text>
+      <text className="note" x="196" y="762">GND_ISO = OPTION pins 4 · 5</text>
+      <text className="note" x="196" y="780">Pins 3 · 6 · 7 · 8: no copper</text>
+    </g>
+    <g className=${"grp" + (zoneOn("B") ? "" : " dim")}>
+      <rect x="620" y="305" width="560" height="555" rx="14" fill="rgba(60,195,240,0.035)" stroke="rgba(60,195,240,0.45)" />
+      <text className="zone-title" x="636" y="331" fill=${COL.B}>B · Controller & closed-loop lens drive</text>
+      <text className="note" x="640" y="690">Closed loop: commanded steps vs encoder angle.</text>
+      <text className="note" x="640" y="708">A mismatch stops the motor and reports</text>
+      <text className="note" x="640" y="726">a rotation error to the camera.</text>
+    </g>
+
+    ${WIRES.map(w => html`<${Wire} key=${w.id} w=${w} on=${wireOn(w.id)} />`)}
+    ${NODES.map(n => html`<${Node} key=${n.id} n=${n} on=${nodeOn(n.id)} sel=${sel === n.id} onPick=${onPick} />`)}
+  </svg>`;
+}
+
+function Inspector({ mode, sel, step, onPick, onStep, onMode }) {
+  const n = sel && NODE[sel];
+  const neighbors = n ? [...new Set(WIRES.filter(w => w.f === sel || w.t === sel).map(w => (w.f === sel ? w.t : w.f)))] : [];
+  const walk = html`<div className="walk">
+    <button onClick=${() => onStep(-1)} disabled=${step <= 0} aria-label="Previous block">◀ Prev</button>
+    <span className="count">${step >= 0 ? `Step ${step + 1} / ${STEPS.length}` : `Walk-through · ${STEPS.length} blocks`}</span>
+    <button onClick=${() => onStep(1)} disabled=${step >= STEPS.length - 1} aria-label="Next block">${step < 0 ? "Start ▶" : "Next ▶"}</button>
+  </div>`;
+
+  if (n) {
+    return html`<aside className="insp" aria-live="polite">
+      ${walk}
+      <div>
+        <div className="eyebrow" style=${{ color: COL[n.z] }}>${ZONE_NAME[n.z]}</div>
+        <h2>${n.title}</h2>
+        <div className="pn" style=${{ color: COL[n.z] }}>${n.part}</div>
+      </div>
+      <div className="chips"><span className="chip">Voltage domain: ${n.dom}</span></div>
+      <div><h3>What it does</h3><p>${n.what}</p></div>
+      <div><h3>Why it's built this way</h3><p>${n.why}</p></div>
+      ${n.caveat && html`<div className="caveat">${n.caveat}</div>`}
+      <div><h3>Connected to</h3>
+        <div className="links">${neighbors.map(id => html`<button key=${id} onClick=${() => onPick(id)}>${NODE[id].title}</button>`)}</div>
+      </div>
+    </aside>`;
+  }
+  if (mode !== "all") {
+    const f = FLOWS[mode];
+    return html`<aside className="insp" aria-live="polite">
+      ${walk}
+      <div><div className="eyebrow" style=${{ color: COL[f.z] }}>Signal flow</div><h2>${f.label}</h2></div>
+      <div><h3>What flows</h3><p>${f.what}</p></div>
+      <div><h3>Why it matters</h3><p>${f.why}</p></div>
+      <div><h3>Blocks on this path</h3>
+        <div className="links">${f.nodes.map(id => html`<button key=${id} onClick=${() => onPick(id)}>${NODE[id].title}</button>`)}</div>
+      </div>
+    </aside>`;
+  }
+  return html`<aside className="insp">
+    ${walk}
+    <div><div className="eyebrow" style=${{ color: "var(--muted)" }}>Overview</div><h2>Three zones, one job</h2></div>
+    <p>The FR7 sends VISCA zoom commands over its OPTION port. This controller answers them and turns the lens's zoom ring with a closed-loop stepper. Click any block, pick a signal flow, or press <kbd>→</kbd> to walk through the build.</p>
+    <div className="zonecards">
+      <button className="zonecard" style=${{ borderLeftColor: COL.A }} onClick=${() => onMode("power")}>
+        <strong style=${{ color: COL.A }}>A · Power & protection</strong>
+        <span>12 V in, reverse-polarity → fuse → TVS → bulk cap, then a motor rail and a 5 V logic rail.</span></button>
+      <button className="zonecard" style=${{ borderLeftColor: COL.B }} onClick=${() => onMode("motor")}>
+        <strong style=${{ color: COL.B }}>B · Controller & drive</strong>
+        <span>ESP32-S3 → TMC2209 → NEMA 17 → zoom ring, with an AS5600 closing the loop.</span></button>
+      <button className="zonecard" style=${{ borderLeftColor: COL.C }} onClick=${() => onMode("visca")}>
+        <strong style=${{ color: COL.C }}>C · Isolated camera link</strong>
+        <span>UART → isolator → RS-232 driver → 47 Ω + TVS → FR7. The camera side has its own isolated supply and ground.</span></button>
+    </div>
+  </aside>`;
+}
+
+function App() {
+  const [mode, setMode] = useState("all");
+  const [sel, setSel] = useState(null);
+  const step = sel ? STEPS.indexOf(sel) : -1;
+
+  const pick = id => setSel(id);
+  const go = d => {
+    const i = step < 0 ? (d > 0 ? 0 : -1) : Math.min(STEPS.length - 1, Math.max(0, step + d));
+    if (i >= 0) setSel(STEPS[i]);
+  };
+  const chooseMode = m => { setMode(m); setSel(null); };
+
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key === "ArrowRight") { e.preventDefault(); go(1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
+      else if (e.key === "Escape") setSel(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  return html`<div className="wrap">
+    <header>
+      <h1>Sony FR7 Custom Lens Servo & VISCA Controller</h1>
+      <p className="sub">Galvanically Isolated RS-232 Telemetry + Closed-Loop Stepper Drive</p>
+      <div className="badges">
+        <span className="badge b"><b>ESP32-S3</b></span>
+        <span className="badge c"><b>2.5 kV Galvanic Isolation</b></span>
+        <span className="badge b"><b>256-Microstep Silent Drive</b></span>
+        <span className="badge b"><b>12-Bit Magnetic Closed-Loop</b></span>
+      </div>
+    </header>
+
+    <div className="toolbar">
+      <span className="lbl" id="flowlbl">Signal flow</span>
+      <div className="seg" role="group" aria-labelledby="flowlbl">
+        ${Object.entries(FLOWS).map(([k, f]) => html`<button key=${k} data-m=${k} aria-pressed=${mode === k && !sel ? "true" : "false"} onClick=${() => chooseMode(k)}>${f.label}</button>`)}
+      </div>
+      <span className="hint">Click a block · <kbd>←</kbd> <kbd>→</kbd> step through · <kbd>Esc</kbd> clear</span>
+    </div>
+
+    <div className="main">
+      <div className="diagram">
+        <${Diagram} mode=${mode} sel=${sel} onPick=${pick} onClear=${() => setSel(null)} />
+        <div className="legend">
+          <span><svg viewBox="0 0 34 10"><line x1="0" y1="5" x2="34" y2="5" stroke="#F2B544" strokeWidth="3" /></svg>12 V / 5 V power</span>
+          <span><svg viewBox="0 0 34 10"><line x1="0" y1="5" x2="34" y2="5" stroke="#34D399" strokeWidth="3" /></svg>Isolated domain (power & VISCA data)</span>
+          <span><svg viewBox="0 0 34 10"><line x1="0" y1="5" x2="34" y2="5" stroke="#3CC3F0" strokeWidth="2" /></svg>Control & motion signals</span>
+          <span><svg viewBox="0 0 34 10"><line x1="2" y1="5" x2="32" y2="5" stroke="#3CC3F0" strokeWidth="2.6" strokeDasharray="2 5" strokeLinecap="round" /></svg>Mechanical / magnetic coupling</span>
+          <span><svg viewBox="0 0 34 10"><line x1="0" y1="5" x2="34" y2="5" stroke="#34D399" strokeWidth="2" strokeDasharray="9 6" /></svg>Isolation barrier</span>
+        </div>
+      </div>
+      <${Inspector} mode=${mode} sel=${sel} step=${step} onPick=${pick} onStep=${go} onMode=${chooseMode} />
+    </div>
+
+    <footer>v1 modular build on protoboard. Part numbers match hardware/BOM.csv. Motor current, gear ratio and soft limits are provisional until the Phase 0 lens measurements are done. Not affiliated with Sony or Chrosziel.</footer>
+  </div>`;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(html`<${App} />`);
+</script>
+</body>
+</html>
