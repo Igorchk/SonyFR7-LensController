@@ -4,6 +4,7 @@
 #include <unity.h>
 
 #include "motion_ctrl.h"
+#include "../support/visca_harness.h"
 
 typedef struct {
     float cmd;            /* step counter */
@@ -216,6 +217,26 @@ static void test_driver_fault_halts(void)
     TEST_ASSERT_EQUAL_UINT8(VISCA_U_SYSTEM, out.fault_u);
 }
 
+/* TMC2209 absent: INITIALIZE must still finish, as failed, with the UART error. */
+static void test_init_without_driver_fails_instead_of_hanging(void)
+{
+    h_init();
+    h_xfer("81 01 04 19 01 FF", "90 41 FF");
+
+    mc_outputs_t out;
+    TEST_ASSERT_TRUE(mc_reject(h_last_req(), FR7_ERR_DRIVER_UART, &out));
+    visca_motion_done(&V, out.token, out.ok, out.err);
+    TEST_ASSERT_TRUE(out.fault);
+    visca_set_fault(&V, out.fault_u, out.fault_err);
+    h_expect("90 51 FF");
+
+    h_xfer("81 09 7E 04 4A FF", "90 50 11 00 01 FF");
+    h_xfer("81 09 7E 04 4C FF", "90 50 00 03 00 02 FF");
+
+    const visca_motion_req_t stop = {.type = VREQ_STOP, .token = 9};
+    TEST_ASSERT_FALSE(mc_reject(&stop, FR7_ERR_DRIVER_UART, &out));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -230,5 +251,6 @@ int main(void)
     RUN_TEST(test_move_time_duration);
     RUN_TEST(test_jam_during_direct_is_rotation_error);
     RUN_TEST(test_driver_fault_halts);
+    RUN_TEST(test_init_without_driver_fails_instead_of_hanging);
     return UNITY_END();
 }

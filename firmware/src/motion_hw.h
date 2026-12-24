@@ -23,7 +23,7 @@ typedef struct {
 } motion_event_t;
 
 /* Starts the motion task. Returns false (and posts a driver fault event) if the
- * TMC2209 does not answer. */
+ * TMC2209 does not answer; every later motion request then fails with that error. */
 bool motion_hw_start(uint8_t mode, bool reverse_on);
 void motion_hw_post_request(const visca_motion_req_t *req);
 void motion_hw_post_settings(uint8_t mode, bool reverse_on);

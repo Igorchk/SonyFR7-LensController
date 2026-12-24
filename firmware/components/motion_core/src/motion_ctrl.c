@@ -74,6 +74,22 @@ void mc_request(motion_ctrl_t *mc, const visca_motion_req_t *r, float cmd_pos)
     planner_position(&mc->pl, target, v);
 }
 
+bool mc_reject(const visca_motion_req_t *r, uint16_t err, mc_outputs_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (r->type != VREQ_START) {
+        return false;
+    }
+    out->done = true;
+    out->token = r->token;
+    out->ok = false;
+    out->err = err;
+    out->fault = true;
+    out->fault_u = VISCA_U_SYSTEM;
+    out->fault_err = err;
+    return true;
+}
+
 static void finish(motion_ctrl_t *mc, mc_outputs_t *out, bool ok, uint16_t err)
 {
     if (mc->active) {

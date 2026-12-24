@@ -27,6 +27,7 @@ static QueueHandle_t s_in, s_out;
 static motion_ctrl_t s_mc;
 static motion_params_t s_params;
 static as5600_t s_enc;
+static bool s_running;              /* false: no driver, every request fails */
 
 static void post_event(const motion_event_t *ev)
 {
@@ -144,11 +145,22 @@ bool motion_hw_start(uint8_t mode, bool reverse_on)
     as5600_update(&s_enc);
     ESP_LOGI(TAG, "TMC2209 configured; encoder %s", s_enc.ok ? "ok" : "NOT detected");
     xTaskCreatePinnedToCore(motion_task, "motion", 4096, NULL, configMAX_PRIORITIES - 4, NULL, 0);
+    s_running = true;
     return true;
 }
 
 void motion_hw_post_request(const visca_motion_req_t *req)
 {
+    if (!s_running) {                   /* no motion task to answer it */
+        mc_outputs_t out;
+        if (mc_reject(req, FR7_ERR_DRIVER_UART, &out)) {
+            const motion_event_t done = {.type = MEV_DONE, .token = out.token, .ok = out.ok, .err = out.err};
+            post_event(&done);
+            const motion_event_t fault = {.type = MEV_FAULT, .u = out.fault_u, .err = out.fault_err};
+            post_event(&fault);
+        }
+        return;
+    }
     const motion_msg_t m = {.kind = MREQ_MOTION, .req = *req};
     xQueueSend(s_in, &m, 0);
 }

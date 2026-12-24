@@ -65,3 +65,6 @@ void mc_set_mode(motion_ctrl_t *mc, uint8_t mode);
 void mc_set_reverse(motion_ctrl_t *mc, bool on);
 void mc_request(motion_ctrl_t *mc, const visca_motion_req_t *req, float cmd_pos);
 void mc_tick(motion_ctrl_t *mc, const mc_inputs_t *in, float dt, mc_outputs_t *out);
+/* Answer a request when there is no working driver: fail it at once and raise a
+ * system error with `err`. Returns false for VREQ_STOP (nothing to answer). */
+bool mc_reject(const visca_motion_req_t *req, uint16_t err, mc_outputs_t *out);
